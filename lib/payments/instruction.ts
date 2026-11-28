@@ -37,7 +37,7 @@ export async function receivePaymentInstruction(
     );
   }
 
-  let body: { paymentType?: PaymentType } = {};
+  let body: { paymentType?: PaymentType; quoteVersion?: unknown } = {};
   try {
     if (req.headers.get("content-length") !== "0") {
       body = await req.json();
@@ -95,7 +95,8 @@ export async function receivePaymentInstruction(
   // database. Hosted payment policy and existing callers keep their path.
   if (paymentType === "retainer" && localApprovedCheckoutEnabled()) {
     const quoteApprovedAt = deal.quote_approved_at;
-    if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false) {
+    if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false
+      || (body.quoteVersion !== undefined && body.quoteVersion !== quoteApprovedAt)) {
       return NextResponse.json({ error: "APPROVED_RETAINER_REQUIRED" }, { status: 409 });
     }
     let session;

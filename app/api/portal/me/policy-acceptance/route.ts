@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -10,7 +11,7 @@ export const runtime = "nodejs";
 const QUOTE_SURFACE = "client_quote_acceptance";
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-function quoteResponse(data: unknown, error: { code?: string } | null) {
+function quoteResponse(data: unknown, error: { code?: string } | null, receipt?: { acceptance_id: string; accepted_at: string }) {
   const headers = { "Cache-Control": "no-store" };
   if (error?.code === "42501") {
     return NextResponse.json({ ok: false, code: "MATTER_NOT_FOUND" }, { status: 404, headers });
@@ -21,7 +22,7 @@ function quoteResponse(data: unknown, error: { code?: string } | null) {
   if (error || !data) {
     return NextResponse.json({ ok: false, code: "CLIENT_QUOTE_UNAVAILABLE" }, { status: 503, headers });
   }
-  return NextResponse.json({ ok: true, data }, { headers });
+  return NextResponse.json({ ok: true, data, ...(receipt ? { receipt } : {}) }, { headers });
 }
 
 
@@ -99,10 +100,20 @@ export async function GET(req: NextRequest) {
     if (!dealId || !UUID.test(dealId)) {
       return NextResponse.json({ ok: false, code: "MATTER_ID_REQUIRED" }, { status: 422 });
     }
-    const { data, error } = await createAdminClient().rpc("read_client_quote_offer", {
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc("read_client_quote_offer", {
       p_matter_id: dealId, p_actor_id: user.id,
     });
-    return quoteResponse(data, error);
+    if (error || !data) return quoteResponse(data, error);
+    const { data: accepted, error: receiptError } = await admin.from("matter_evidence_ledger")
+      .select("id,occurred_at,new_value")
+      .eq("matter_id", dealId).eq("actor_id", user.id)
+      .eq("source", "client_quote_acceptance").eq("event_type", "canonical_quote_accepted")
+      .eq("provider_event_id", `client-quote-accepted:${dealId}:${data.quote_id}`).maybeSingle();
+    if (receiptError) return quoteResponse(null, receiptError);
+    const receipt = accepted && isDeepStrictEqual(accepted.new_value, data)
+      ? { acceptance_id: accepted.id, accepted_at: accepted.occurred_at } : undefined;
+    return quoteResponse(data, null, receipt);
   }
 
   if (!dealId) return NextResponse.json({ ok: false, code: "MATTER_ID_REQUIRED" }, { status: 422 });
