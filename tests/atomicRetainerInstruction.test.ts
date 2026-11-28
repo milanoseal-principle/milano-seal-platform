@@ -196,6 +196,8 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
   });
   const matterId = "11111111-1111-4111-8111-111111111111";
   let mismatch: Record<string, unknown> = {};
+  let automatic = false;
+  let instructionCalls = 0;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -204,8 +206,10 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
       return Response.json([{
         id: matterId, deal_id: "MS-FIXTURE", currency: "USD", amount_due: 6.88,
         quote_review_required: false, quote_approved_at: "2026-11-27T12:00:00Z",
+        quote_approved_by: automatic ? "automatic-quote-policy" : "fixture operator",
       }]);
     }
+    instructionCalls += 1;
     assert.ok(url.pathname.endsWith("/rpc/issue_accepted_retainer_instruction"));
     const payload = await request.json();
     assert.equal(payload.p_quote_approved_at, "2026-11-27T12:00:00Z");
@@ -221,8 +225,8 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
       ...mismatch,
     });
   });
-  const pay = () => receivePaymentInstruction(new NextRequest("http://localhost/api/pay", {
-    method: "POST", body: JSON.stringify({ paymentType: "retainer" }),
+  const pay = (paymentType = "retainer") => receivePaymentInstruction(new NextRequest("http://localhost/api/pay", {
+    method: "POST", body: JSON.stringify({ paymentType }),
   }), { params: Promise.resolve({ id: matterId }) });
 
   for (const altered of [
@@ -238,4 +242,23 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
   const response = await pay();
   assert.equal(response.status, 200);
   assert.equal((await response.json()).existing, true);
+
+  automatic = true;
+  const before = instructionCalls;
+  process.env.MS_LOCAL_APPROVED_CHECKOUT = "false";
+  const disabled = await pay();
+  assert.equal(disabled.status, 409);
+  assert.deepEqual(await disabled.json(), { error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" });
+  assert.equal(instructionCalls, before);
+
+  process.env.MS_LOCAL_APPROVED_CHECKOUT = "true";
+  for (const type of ["final_balance", "rush_upgrade", "translation_addon", "additional_apostille", "supplemental"]) {
+    const unsupported = await pay(type);
+    assert.equal(unsupported.status, 409);
+    assert.deepEqual(await unsupported.json(), { error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" });
+  }
+  assert.equal(instructionCalls, before);
+  const allowed = await pay();
+  assert.equal(allowed.status, 200);
+  assert.equal(instructionCalls, before + 1);
 });
