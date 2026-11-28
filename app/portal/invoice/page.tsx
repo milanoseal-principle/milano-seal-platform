@@ -5,6 +5,7 @@ import type { IntakeIndicativeQuote } from "@/lib/pricing/intakeIndicativeQuote"
 import { paymentObservationPresentation } from "@/lib/wise/attemptEvidence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FinancialArtifactDownloads } from '@/components/portal/FinancialArtifactDownloads';
+import { QuoteAcceptancePanel } from "@/components/portal/QuoteAcceptancePanel";
 import { usePortal } from "@/components/portal/portal-context";
 
 const GOLD = "#C6A55A";
@@ -83,6 +84,7 @@ function SummaryRow({ label, value, accent, strong }: { label: string; value: st
 
 export default function ClientInvoicePage() {
   const { deal, isLoading, refresh } = usePortal();
+  const [quoteCheckout, setQuoteCheckout] = useState<{ matterId: string; quoteVersion: string | null } | null>(null);
   const [invoice, setInvoice] = useState<InvoiceSnapshot | null>(null);
   // The Matter whose pricing is pending review; scoped so a superseded response cannot hide another Matter's invoice.
   const [pendingPricing, setPendingPricing] = useState<{
@@ -110,7 +112,7 @@ export default function ClientInvoicePage() {
     setLoadingInvoice(true);
     try {
       const response = await fetch(`/api/portal/me/invoice?deal_id=${encodeURIComponent(requestedMatterId)}`, { cache: "no-store" });
-      const body = (await response.json()) as { invoice?: InvoiceSnapshot | null; pricingStatus?: string; indicativeQuote?: IntakeIndicativeQuote | null; error?: string };
+      const body = (await response.json()) as { invoice?: InvoiceSnapshot | null; pricingStatus?: string; localQuoteCheckout?: { quoteVersion: string | null }; indicativeQuote?: IntakeIndicativeQuote | null; error?: string };
       if (activeMatterId.current !== requestedMatterId) return; // superseded by a Matter switch
       if (response.ok && body.pricingStatus === "pending_review") {
         setPendingPricing({ matterId: requestedMatterId, estimate: body.indicativeQuote ?? null });
@@ -119,6 +121,7 @@ export default function ClientInvoicePage() {
       if (!response.ok || !body.invoice) throw new Error(body.error || "Invoice unavailable");
       setPendingPricing(null);
       setInvoiceError(null);
+      setQuoteCheckout(body.localQuoteCheckout ? { matterId: requestedMatterId, ...body.localQuoteCheckout } : null);
       setInvoice(body.invoice);
     } catch (err) {
       if (activeMatterId.current === requestedMatterId) setInvoiceError(err instanceof Error ? err.message : "Invoice unavailable");
@@ -274,6 +277,7 @@ export default function ClientInvoicePage() {
     );
   }
 
+  const activeQuoteCheckout = quoteCheckout?.matterId === deal.id ? quoteCheckout : null;
   const currency = invoice.currency || "USD";
   const currentPaymentFlow = paymentStateAvailable && paymentFlow?.matterId === deal.id ? paymentFlow : null;
   const paymentPresentation = paymentObservationPresentation(currentPaymentFlow);
@@ -394,7 +398,17 @@ export default function ClientInvoicePage() {
             )}
           </div>
 
-          {!paymentConfirmed && !paymentProcessing && paymentReentryAllowed && invoice.amountDueNow > 0 && (
+          {activeQuoteCheckout && !paymentConfirmed && !paymentProcessing && invoice.amountDueNow > 0 && (
+            <QuoteAcceptancePanel key={`${deal.id}:${activeQuoteCheckout.quoteVersion}:${invoice.finalTotal}`} matterId={deal.id}
+              refreshInvoice={() => void loadInvoice()} refreshPortal={refresh}
+              invoice={{
+                totalCents: Math.round(invoice.finalTotal * 100), discountCents: Math.round(invoice.discountAmount * 100),
+                retainerCents: Math.round(invoice.retainer * 100), finalBalanceCents: Math.round(invoice.balance * 100),
+                currency, quoteVersion: activeQuoteCheckout.quoteVersion,
+              }} />
+          )}
+
+          {!activeQuoteCheckout && !paymentConfirmed && !paymentProcessing && paymentReentryAllowed && invoice.amountDueNow > 0 && (
             <div className="mt-5 space-y-3">
               {invoice.wisePaymentUrl ? (
                 <a
