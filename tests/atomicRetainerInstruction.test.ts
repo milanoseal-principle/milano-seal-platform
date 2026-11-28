@@ -136,6 +136,40 @@ test("approved retainer issuance is atomic, replayable and service-only", async 
     await db.exec("update public.policy_versions set status = 'retired'; set role service_role");
     await assert.rejects(acceptedIssue, /QUOTE_TERMS_UNAVAILABLE/);
     await db.exec("reset role");
+    await db.exec(`
+      insert into public.policy_versions(policy_type,status,effective_at,version,content_sha256,content_reference)
+      values ('TERMS_OF_SERVICE','active','2020-01-01','fixture-v2',repeat('b',64),'/terms-v2');
+      set role service_role;
+    `);
+    const renewed = await read(owner);
+    assert.equal(renewed.quote_id, offer.quote_id);
+    assert.notEqual(renewed.terms_id, offer.terms_id);
+    await assert.rejects(() => accept(), /CLIENT_QUOTE_CHANGED/);
+    await assert.rejects(() => accept(renewed), /CLIENT_QUOTE_ACCEPTANCE_CONFLICT/);
+    await db.exec("reset role");
+    await db.exec(readFileSync("supabase/migrations/20261128151331_quote_acceptance_terms_supersession.sql", "utf8"));
+    await db.exec("set role service_role");
+    await assert.rejects(acceptedIssue, /CLIENT_QUOTE_ACCEPTANCE_REQUIRED/);
+    await assert.rejects(() => accept(), /CLIENT_QUOTE_CHANGED/);
+    const renewedReceipt = await accept(renewed);
+    assert.notEqual(renewedReceipt.acceptance_id, accepted.acceptance_id);
+    assert.deepEqual(await accept(renewed), renewedReceipt);
+    assert.deepEqual((await acceptedIssue()).rows, [{ existing: true }]);
+    await db.exec("reset role");
+    const receipts = await db.query<{ id: string; new_value: unknown }>(
+      "select id,new_value from public.matter_evidence_ledger where event_type='canonical_quote_accepted'",
+    );
+    assert.equal(receipts.rows.length, 2);
+    assert.deepEqual(receipts.rows.find((row) => row.id === accepted.acceptance_id)?.new_value, offer);
+
+    await db.exec("update public.deals set original_total = original_total + 1, discount_amount = discount_amount + 1; set role service_role");
+    const changedDiscount = await read(owner);
+    await assert.rejects(() => accept(renewed), /CLIENT_QUOTE_CHANGED/);
+    await assert.rejects(() => accept(changedDiscount), /CLIENT_QUOTE_ACCEPTANCE_CONFLICT/);
+    await assert.rejects(acceptedIssue, /CLIENT_QUOTE_ACCEPTANCE_REQUIRED/);
+    await db.exec("reset role");
+
+
 
   } finally {
     await db.close();

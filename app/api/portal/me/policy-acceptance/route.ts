@@ -105,14 +105,15 @@ export async function GET(req: NextRequest) {
       p_matter_id: dealId, p_actor_id: user.id,
     });
     if (error || !data) return quoteResponse(data, error);
+    const legacyKey = `client-quote-accepted:${dealId}:${data.quote_id}`;
     const { data: accepted, error: receiptError } = await admin.from("matter_evidence_ledger")
       .select("id,occurred_at,new_value")
       .eq("matter_id", dealId).eq("actor_id", user.id)
       .eq("source", "client_quote_acceptance").eq("event_type", "canonical_quote_accepted")
-      .eq("provider_event_id", `client-quote-accepted:${dealId}:${data.quote_id}`).maybeSingle();
+      .in("provider_event_id", [`${legacyKey}:${data.terms_id}`, legacyKey]);
     if (receiptError) return quoteResponse(null, receiptError);
-    const receipt = accepted && isDeepStrictEqual(accepted.new_value, data)
-      ? { acceptance_id: accepted.id, accepted_at: accepted.occurred_at } : undefined;
+    const exact = accepted?.find((row) => isDeepStrictEqual(row.new_value, data));
+    const receipt = exact ? { acceptance_id: exact.id, accepted_at: exact.occurred_at } : undefined;
     return quoteResponse(data, null, receipt);
   }
 
