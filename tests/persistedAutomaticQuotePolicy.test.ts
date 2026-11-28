@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { resolvePersistedAutomaticQuoteEligibility } from "@/lib/pricing/persistedAutomaticQuoteEligibility";
+
+const matter = "11111111-1111-4111-8111-111111111111";
+const reviewer = "22222222-2222-4222-8222-222222222222";
+const founder = "33333333-3333-4333-8333-333333333333";
+const shipment = "44444444-4444-4444-8444-444444444444";
+const execution = "55555555-5555-4555-8555-555555555555";
+const truth = {
+  execution_method: "in_person", notarization_requirement: "required", notarial_act: "jurat",
+  authentication_requirement: "not_required", signer_location: "Largo, Florida",
+  execution_location: "Largo, Florida", review_confirmed_by: reviewer, review_confirmed_at: "2026-11-27T12:00:00Z",
+};
+
+test("policy approval derives evidence, persists one approval and fails closed on drift or revocation", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon; create role authenticated; create role service_role;
+      create schema auth;
+      create table auth.users(id uuid, email_confirmed_at timestamptz, raw_app_meta_data jsonb, banned_until timestamptz);
+      create table public.deals(
+        id uuid primary key, status text, payment_status text, amount_paid numeric, payment_confirmed boolean,
+        payment_observed_at timestamptz, payment_attempt_id uuid, quote_approved_at timestamptz, document_type text,
+        origin_state text, destination_country text, docs_count integer, signers integer, witnesses integer,
+        execution_tier text, discount_code text, discount_amount numeric, execution_truth jsonb,
+        witness_type text, translation boolean, after_hours boolean, urgency text, miles numeric, updated_at timestamptz
+      );
+      create table public.matter_evidence_ledger(
+        id uuid default gen_random_uuid(), matter_id uuid, event_type text, domain text, actor_type text, actor_id uuid,
+        occurred_at timestamptz, source text, source_reference text, provider_event_id text, reason text,
+        new_value jsonb, metadata jsonb
+      );
+      create unique index fixture_operation on public.matter_evidence_ledger(provider_event_id) where provider_event_id is not null;
+      create table public.shippo_shipments(
+        id uuid, matter_id uuid, rate_status text, rate_currency text, rate_selected_at timestamptz, rate_expires_at timestamptz,
+        selected_by uuid, shippo_rate_id text, shippo_shipment_id text, pricing_snapshot_hash text,
+        provider_rate_amount numeric, tier_courier_credit numeric, client_courier_charge numeric
+      );
+    `);
+    await db.exec(readFileSync("supabase/migrations/20261128152303_approved_automatic_quote_policy.sql", "utf8"));
+    await db.query("insert into auth.users values ($1,now(),$2,null),($3,now(),$4,null)", [
+      founder, JSON.stringify({ role: "founder" }), reviewer, JSON.stringify({ role: "admin" }),
+    ]);
+    await db.query(`insert into public.deals(id,status,payment_status,amount_paid,payment_confirmed,document_type,
+      origin_state,destination_country,docs_count,signers,witnesses,execution_tier,execution_truth,
+      translation,after_hours,urgency,updated_at)
+      values($1,'under_review','unpaid',0,false,'Affidavit','Florida','United States',1,1,0,'priority',$2,
+      false,false,'standard','2026-11-27T12:00:00Z')`, [matter, JSON.stringify(truth)]);
+    await db.query(`insert into public.matter_evidence_ledger(id,matter_id,event_type,source,actor_type,actor_id,occurred_at,new_value,metadata)
+      values($1,$2,'EXECUTION_REVIEW_CONFIRMED','operator_execution_review','operator',$3,now(),$4,$5)`, [
+      execution, matter, reviewer, JSON.stringify(truth),
+      JSON.stringify({ document_type: "Affidavit", origin_state: "Florida", destination_country: "United States", document_count: 1, signer_count: 1, witness_count: 0 }),
+    ]);
+    await db.query(`insert into public.shippo_shipments values($1,$2,'SHIPPING_RATE_SELECTED','USD',
+      now()-interval '1 minute',now()+interval '1 hour',$3,'rate','shipment',repeat('a',64),62.51,50,12.51)`, [shipment, matter, reviewer]);
+
+    const approve = (actor = founder, expected = "2026-11-27T12:00:00Z") => db.query<{ id: string }>(
+      "select public.approve_automatic_quote_policy($1,$2,'fixture-v1','canonical-private-v2',now(),now()+interval '10 minutes',$3,'fixture-approval',$4) id",
+      [matter, actor, shipment, expected],
+    );
+    const load = async () => (await db.query<{ policy: Record<string, unknown> | null }>(
+      "select public.read_automatic_quote_policy($1) policy", [matter],
+    )).rows[0].policy;
+    await db.exec("set role authenticated");
+    await assert.rejects(load, /permission denied/);
+    await db.exec("reset role; set role service_role");
+    assert.equal(await load(), null);
+    await assert.rejects(() => approve(reviewer), /QUOTE_POLICY_APPROVER_REQUIRED/);
+    await assert.rejects(() => approve(founder, "2026-11-27T11:00:00Z"), /QUOTE_POLICY_EVIDENCE_REQUIRED/);
+    const id = (await approve()).rows[0].id;
+    assert.equal((await load())?.id, id);
+    await assert.rejects(approve, /fixture_operation/);
+    await db.exec("reset role");
+    await db.exec("update public.shippo_shipments set rate_expires_at = now() - interval '1 second'; set role service_role");
+    assert.equal(await load(), null);
+    await db.exec("reset role; update public.deals set destination_country='Italy'; set role service_role");
+    assert.equal(await load(), null);
+    await db.query("select public.revoke_automatic_quote_policy($1,$2,$3,'synthetic withdrawal')", [matter, founder, id]);
+    await db.query("select public.revoke_automatic_quote_policy($1,$2,$3,'synthetic retry')", [matter, founder, id]);
+    await db.exec("reset role");
+    assert.equal((await db.query("select id from public.matter_evidence_ledger where source='automatic_quote_policy'")).rows.length, 2);
+  } finally {
+    await db.close();
+  }
+});
+
+test("the server resolver uses only the persisted policy and verified tier courier credit", async (t) => {
+  const env = {
+    NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
+    SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-key",
+    MS_LOCAL_APPROVED_CHECKOUT: "true",
+  };
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const now = Date.now();
+  const validTime = new Date(now + 300_000).toISOString();
+  const start = new Date(now - 60_000).toISOString();
+  const scope = {
+    documentType: "Affidavit", originState: "Florida", destinationCountry: "United States", tier: "priority",
+    executionReviewId: execution, clientRequirementsEvidenceId: execution, addOnEvidenceId: execution,
+    courier: { disposition: "verified", evidenceId: shipment, clientChargeCents: 1251 },
+    facts: { execution_truth: truth, document_count: 1, signer_count: 1 },
+  };
+  const response = {
+    id: "66666666-6666-4666-8666-666666666666", approved_by: founder, version: "fixture-v1",
+    pricing_version: "canonical-private-v2", effective_at: start, expires_at: validTime, discount_authority: "none",
+    evidence: {
+      matter_version: start, scope,
+      courier: { rate_id: "fixture-rate", snapshot_hash: "a".repeat(64), selected_at: start,
+        expires_at: validTime, provider_rate_amount: "62.51", tier_credit: 5000 },
+    },
+  };
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    assert.equal(request.url, `${env.NEXT_PUBLIC_SUPABASE_URL}/rest/v1/rpc/read_automatic_quote_policy`);
+    assert.deepEqual(await request.json(), { p_matter: matter });
+    requests += 1;
+    return Response.json(response);
+  });
+  const eligibility = await resolvePersistedAutomaticQuoteEligibility(matter);
+  assert.equal(eligibility.status, "eligible");
+  if (eligibility.status === "eligible") {
+    assert.equal(eligibility.policyVersion, "fixture-v1");
+    assert.equal(eligibility.totalCents, eligibility.retainerCents + eligibility.finalBalanceCents);
+  }
+  response.evidence.courier.tier_credit = 4999;
+  assert.equal((await resolvePersistedAutomaticQuoteEligibility(matter)).status, "review_required");
+  process.env.MS_LOCAL_APPROVED_CHECKOUT = "false";
+  assert.equal((await resolvePersistedAutomaticQuoteEligibility(matter)).status, "review_required");
+  assert.equal(requests, 2);
+});
