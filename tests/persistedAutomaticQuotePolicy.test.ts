@@ -75,6 +75,45 @@ test("policy approval derives evidence, persists one approval and fails closed o
     assert.equal((await load())?.id, id);
     await assert.rejects(approve, /fixture_operation/);
     await db.exec("reset role");
+    await db.exec(`
+      alter table public.deals
+        add column deal_status text, add column lane text, add column matter_pricing_type text,
+        add column quote_execution_method text, add column pricing_version text,
+        add column base_price numeric, add column witness_total numeric, add column eligible_subtotal numeric,
+        add column non_discountable_total numeric, add column original_total numeric, add column final_total numeric,
+        add column total_price numeric, add column invoice_subtotal numeric, add column invoice_retainer numeric,
+        add column invoice_balance numeric, add column amount_due numeric, add column currency text,
+        add column quote_breakdown jsonb, add column quote_review_required boolean,
+        add column quote_review_reasons jsonb, add column quote_approved_by text;
+      create table public.policy_versions(id uuid);
+      create table public.payments(id uuid, matter_id uuid);
+    `);
+    await db.exec(readFileSync("supabase/migrations/20261128153224_persist_policy_authorized_quote.sql", "utf8"));
+    const persisted = await load();
+    assert.ok(persisted);
+    const quote = {
+      currency: "USD", pricingVersion: "canonical-private-v2", evidence: persisted.evidence,
+      totalCents: 1375, retainerCents: 688, finalBalanceCents: 687, discountCents: 0,
+      courierChargeCents: 1251, tierCreditCents: 5000, eligibleSubtotalCents: 124, nonDiscountableCents: 1251,
+      lane: "Fixture Priority", baseCents: 124, witnessCents: 0, executionMethod: "in_person",
+      breakdown: [{ amount: 1.24 }, { amount: 12.51 }],
+    };
+    const issue = (expected = quote) => db.query<{ result: { quote_id: string; replayed: boolean } }>(
+      "select public.persist_automatic_quote($1,$2,$3) result", [matter, id, JSON.stringify(expected)],
+    );
+    await db.exec("begin; set local role service_role; savepoint before_attempt");
+    await assert.rejects(issue, /AUTOMATIC_QUOTE_AUTHORITY_REQUIRED/);
+    await db.exec("rollback to before_attempt");
+    await db.query("select public.attest_automatic_quote_amounts($1,$2,$3,$4)", [matter, id, founder, JSON.stringify(quote)]);
+    await db.exec("savepoint after_attestation");
+    await assert.rejects(() => issue({ ...quote, totalCents: 1376 }), /AUTOMATIC_QUOTE_AUTHORITY_REQUIRED/);
+    await db.exec("rollback to after_attestation");
+    const issued = (await issue()).rows[0].result;
+    assert.equal(issued.replayed, false);
+    assert.deepEqual((await issue()).rows[0].result.quote_id, issued.quote_id);
+    await db.exec("rollback");
+    assert.equal((await db.query<{ status: string }>("select status from public.deals")).rows[0].status, "under_review");
+
     await db.exec("update public.shippo_shipments set rate_expires_at = now() - interval '1 second'; set role service_role");
     assert.equal(await load(), null);
     await db.exec("reset role; update public.deals set destination_country='Italy'; set role service_role");

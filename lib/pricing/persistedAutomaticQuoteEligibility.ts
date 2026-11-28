@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import { calculateCourierCharge } from "@/lib/shippo/courierCredit";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { evaluateAutomaticQuoteEligibility } from "./automaticQuoteEligibility";
+import { toCents } from "./paymentSplit";
+import { composeAutomaticQuoteScope, evaluateAutomaticQuoteEligibility } from "./automaticQuoteEligibility";
 
 const nonempty = z.string().trim().min(1);
 const cents = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -59,11 +61,60 @@ export async function resolvePersistedAutomaticQuoteEligibility(matterId: string
       expiresAt: policy.expires_at, scopes: [scope],
     }, now);
     if (eligibility.status !== "eligible") return eligibility;
+    const { preview, projection } = composeAutomaticQuoteScope(scope);
+    if (!projection || preview.total === null || toCents(preview.total) !== eligibility.totalCents) return reviewRequired;
+    const breakdown = projection.quote.lineItems;
+    const quote = {
+      pricingVersion: policy.pricing_version,
+      totalCents: eligibility.totalCents,
+      retainerCents: eligibility.retainerCents,
+      finalBalanceCents: eligibility.finalBalanceCents,
+      currency: eligibility.currency,
+      discountCents: 0,
+      courierChargeCents: charge.clientCourierChargeCents,
+      tierCreditCents: charge.tierCourierCreditCents,
+      eligibleSubtotalCents: toCents(projection.eligibleSubtotal),
+      nonDiscountableCents: toCents(projection.nonDiscountableTotal),
+      lane: preview.lane,
+      executionMethod: projection.executionMethod,
+      baseCents: toCents(preview.base),
+      witnessCents: breakdown.filter((line) => line.category === "witness")
+        .reduce((sum, line) => sum + toCents(line.amount), 0),
+      breakdown,
+      evidence: policy.evidence,
+    };
+
     return {
       ...eligibility, policyVersion: policy.version, pricingVersion: policy.pricing_version,
-      approvalActorId: policy.approved_by, evidence: policy.evidence,
+      approvalActorId: policy.approved_by, evidence: policy.evidence, quote,
     };
   } catch {
     return reviewRequired;
   }
+}
+
+type EligibleQuote = Extract<Awaited<ReturnType<typeof resolvePersistedAutomaticQuoteEligibility>>, { status: "eligible" }>;
+
+/** Call only with a server-authenticated founder and the displayed candidate. */
+export async function attestPolicyAuthorizedQuote(matterId: string, founderId: string, reviewed: EligibleQuote) {
+  const current = await resolvePersistedAutomaticQuoteEligibility(matterId);
+  if (current.status !== "eligible" || current.approvalActorId !== founderId
+    || reviewed.policyId !== current.policyId || !isDeepStrictEqual(reviewed.quote, current.quote)) {
+    throw Error("AUTOMATIC_QUOTE_REVIEW_REQUIRED");
+  }
+  const { data, error } = await createAdminClient().rpc("attest_automatic_quote_amounts", {
+    p_matter: matterId, p_policy: current.policyId, p_actor: founderId, p_quote: current.quote,
+  });
+  if (error || !data) throw Error("AUTOMATIC_QUOTE_ATTESTATION_NOT_CONFIRMED");
+  return data as string;
+}
+
+/** Retain the exact candidate for safe retry after a lost response. */
+export async function persistPolicyAuthorizedQuote(matterId: string, candidate: EligibleQuote) {
+  if (!localApprovedCheckoutEnabled()) throw Error("AUTOMATIC_QUOTE_CHECKOUT_DISABLED");
+  const { data, error } = await createAdminClient().rpc("persist_automatic_quote", {
+    p_matter: matterId, p_policy: candidate.policyId, p_quote: candidate.quote,
+  });
+  if (error || !data) throw Error("AUTOMATIC_QUOTE_PERSISTENCE_NOT_CONFIRMED");
+  return data as { quote_id: string; quote_approved_at: string; replayed: boolean };
 }
