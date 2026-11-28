@@ -1,10 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import { getCurrentClientDeal } from "@/lib/portalAuth";
 import { acceptanceMismatch, SHA256_PATTERN, SURFACE_PATTERN, type PolicyVersionRow } from "@/lib/policy/acceptance";
 
 export const runtime = "nodejs";
+
+const QUOTE_SURFACE = "client_quote_acceptance";
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+function quoteResponse(data: unknown, error: { code?: string } | null) {
+  const headers = { "Cache-Control": "no-store" };
+  if (error?.code === "42501") {
+    return NextResponse.json({ ok: false, code: "MATTER_NOT_FOUND" }, { status: 404, headers });
+  }
+  if (error?.code === "22023") {
+    return NextResponse.json({ ok: false, code: "CLIENT_QUOTE_REVIEW_REQUIRED" }, { status: 409, headers });
+  }
+  if (error || !data) {
+    return NextResponse.json({ ok: false, code: "CLIENT_QUOTE_UNAVAILABLE" }, { status: 503, headers });
+  }
+  return NextResponse.json({ ok: true, data }, { headers });
+}
+
 
 // POST /api/portal/me/policy-acceptance — the signed-in client accepts the exact policy version shown,
 // for their own Matter only. A client checkbox alone is never authority; this server record is.
@@ -17,6 +36,21 @@ export async function POST(req: NextRequest) {
   const dealId = typeof body.deal_id === "string" ? body.deal_id : null;
   const versionId = typeof body.policy_version_id === "string" ? body.policy_version_id : "";
   const surface = typeof body.surface === "string" ? body.surface : "";
+  if (surface === QUOTE_SURFACE) {
+    if (!localApprovedCheckoutEnabled()) return NextResponse.json({ ok: false }, { status: 404 });
+    if (req.headers.get("origin") !== req.nextUrl.origin) {
+      return NextResponse.json({ ok: false, code: "ORIGIN_REQUIRED" }, { status: 403 });
+    }
+    const offer = body.offer;
+    if (!dealId || !UUID.test(dealId) || !offer || typeof offer !== "object" || Array.isArray(offer)) {
+      return NextResponse.json({ ok: false, code: "INVALID_ACCEPTANCE" }, { status: 422 });
+    }
+    const { data, error } = await createAdminClient().rpc("accept_client_quote_offer", {
+      p_matter_id: dealId, p_actor_id: user.id, p_offer: offer,
+    });
+    return quoteResponse(data, error);
+  }
+
   const shownSha = typeof body.content_sha256 === "string" ? body.content_sha256 : "";
   if (!dealId || !versionId || !SURFACE_PATTERN.test(surface) || !SHA256_PATTERN.test(shownSha)) {
     return NextResponse.json({ ok: false, code: "INVALID_ACCEPTANCE" }, { status: 422 });
@@ -57,6 +91,20 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   const dealId = req.nextUrl.searchParams.get("deal_id");
+  if (req.nextUrl.searchParams.get("surface") === QUOTE_SURFACE) {
+    if (!localApprovedCheckoutEnabled()) return NextResponse.json({ ok: false }, { status: 404 });
+    const server = await createClient();
+    const { data: { user } } = await server.auth.getUser();
+    if (!user?.id) return NextResponse.json({ ok: false, code: "UNAUTHORIZED" }, { status: 401 });
+    if (!dealId || !UUID.test(dealId)) {
+      return NextResponse.json({ ok: false, code: "MATTER_ID_REQUIRED" }, { status: 422 });
+    }
+    const { data, error } = await createAdminClient().rpc("read_client_quote_offer", {
+      p_matter_id: dealId, p_actor_id: user.id,
+    });
+    return quoteResponse(data, error);
+  }
+
   if (!dealId) return NextResponse.json({ ok: false, code: "MATTER_ID_REQUIRED" }, { status: 422 });
   const ctx = await getCurrentClientDeal(dealId);
   if (!ctx?.deal || ctx.deal.id !== dealId) return NextResponse.json({ ok: false, code: "MATTER_NOT_FOUND" }, { status: 404 });
