@@ -4,6 +4,7 @@ import {
   calculatePaymentAmount,
   generateWisePaymentSession,
 } from "@/lib/wise/payments";
+import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import type { PaymentType } from "@/lib/wise/reference";
 
 
@@ -92,9 +93,7 @@ export async function receivePaymentInstruction(
 
   // Exercise the new transactional path only against a local development
   // database. Hosted payment policy and existing callers keep their path.
-  if (paymentType === "retainer" && process.env.MS_LOCAL_APPROVED_CHECKOUT === "true"
-    && process.env.NODE_ENV !== "production"
-    && /^http:\/\/(?:localhost|127[.]0[.]0[.]1):[0-9]+\/?$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "")) {
+  if (paymentType === "retainer" && localApprovedCheckoutEnabled()) {
     const quoteApprovedAt = deal.quote_approved_at;
     if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false) {
       return NextResponse.json({ error: "APPROVED_RETAINER_REQUIRED" }, { status: 409 });
@@ -113,7 +112,7 @@ export async function receivePaymentInstruction(
       return NextResponse.json({ error: "WISE_INSTRUCTION_UNAVAILABLE" }, { status: 503 });
     }
 
-    const { data, error } = await supabase.rpc("issue_approved_retainer_instruction", {
+    const { data, error } = await supabase.rpc("issue_accepted_retainer_instruction", {
       p_matter_id: deal.id,
       p_quote_approved_at: quoteApprovedAt,
       p_amount: amount,
