@@ -61,14 +61,7 @@ export function evaluateAutomaticQuoteEligibility(
     || Number(scope.facts.discount_amount ?? 0) !== 0 || Number(scope.facts.manual_adjustment ?? 0) !== 0) {
     return { status: "review_required", reason: "CANONICAL_REVIEW_REQUIRED" };
   }
-  const { preview, projection } = composeGovernedQuote({
-    ...scope.facts,
-    document_type: scope.documentType,
-    origin_state: scope.originState,
-    destination_country: scope.destinationCountry,
-    matter_base: scope.tier,
-    courier_cost: scope.courier.clientChargeCents / 100,
-  });
+  const { preview, projection } = composeAutomaticQuoteScope(scope);
   if (preview.review_required || !projection || projection.matterBase !== scope.tier
     || preview.total == null || !Number.isFinite(preview.total) || preview.total <= 0) {
     return { status: "review_required", reason: "CANONICAL_REVIEW_REQUIRED" };
@@ -78,4 +71,16 @@ export function evaluateAutomaticQuoteEligibility(
     return { status: "review_required", reason: "CANONICAL_REVIEW_REQUIRED" };
   }
   return { status: "eligible", policyId: policy.id, totalCents, ...splitFiftyFiftyCents(totalCents), currency: "USD" };
+}
+
+/** Shared canonical pricing inputs for eligibility and the approved quote snapshot. */
+export function composeAutomaticQuoteScope(scope: VerifiedAutomaticQuoteScope) {
+  return composeGovernedQuote({
+    ...scope.facts,
+    document_type: scope.documentType,
+    origin_state: scope.originState,
+    destination_country: scope.destinationCountry,
+    matter_base: scope.tier,
+    courier_cost: scope.courier.clientChargeCents / 100,
+  });
 }
