@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 
 import { Header } from "@/components/landing/header";
@@ -68,7 +68,12 @@ const initialForm: FormState = {
   acknowledgement: false,
 };
 
+const subscribeToReadiness = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
 export default function RonNotaryAllianceApplyPage() {
+  const formReady = useSyncExternalStore(subscribeToReadiness, clientReady, serverReady);
   const [form, setForm] = useState<FormState>(initialForm);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -144,7 +149,8 @@ export default function RonNotaryAllianceApplyPage() {
             </p>
           </div>
 
-          <form onSubmit={(event) => void submit(event)} className="mt-10 space-y-10">
+          <fieldset disabled={!formReady} className="mt-10 min-w-0">
+          <form onSubmit={(event) => void submit(event)} className="space-y-10" aria-busy={!formReady}>
             <section>
               <h2 className="font-serif text-xl text-white/80">Identity & commission</h2>
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -218,6 +224,7 @@ export default function RonNotaryAllianceApplyPage() {
               {submitting ? "Submitting…" : "Submit for Credential Review"}
             </button>
           </form>
+          </fieldset>
         </div>
       </main>
       <Footer />
