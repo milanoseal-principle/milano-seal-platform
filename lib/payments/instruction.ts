@@ -78,6 +78,17 @@ export async function receivePaymentInstruction(
     );
   }
 
+  // Policy-authorized quotes are an isolated checkout capability. Never let
+  // an inactive feature flag or unsupported payment type fall through to the
+  // legacy writer, which does not enforce the automatic approval receipt.
+  const localCheckout = localApprovedCheckoutEnabled();
+  if (deal.quote_approved_by === "automatic-quote-policy"
+    && (!localCheckout || paymentType !== "retainer")) {
+    return NextResponse.json({ error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" }, {
+      status: 409, headers: { "Cache-Control": "no-store" },
+    });
+  }
+
   const amount = calculatePaymentAmount(deal, paymentType);
   if (!Number.isFinite(amount) || amount <= 0) {
     return NextResponse.json(
@@ -93,7 +104,7 @@ export async function receivePaymentInstruction(
 
   // Exercise the new transactional path only against a local development
   // database. Hosted payment policy and existing callers keep their path.
-  if (paymentType === "retainer" && localApprovedCheckoutEnabled()) {
+  if (paymentType === "retainer" && localCheckout) {
     const quoteApprovedAt = deal.quote_approved_at;
     if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false
       || (body.quoteVersion !== undefined && body.quoteVersion !== quoteApprovedAt)) {
