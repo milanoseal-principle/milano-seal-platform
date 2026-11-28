@@ -4,6 +4,7 @@ import {
   calculatePaymentAmount,
   generateWisePaymentSession,
 } from "@/lib/wise/payments";
+import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import type { PaymentType } from "@/lib/wise/reference";
 
 
@@ -36,7 +37,7 @@ export async function receivePaymentInstruction(
     );
   }
 
-  let body: { paymentType?: PaymentType } = {};
+  let body: { paymentType?: PaymentType; quoteVersion?: unknown } = {};
   try {
     if (req.headers.get("content-length") !== "0") {
       body = await req.json();
@@ -77,6 +78,17 @@ export async function receivePaymentInstruction(
     );
   }
 
+  // Policy-authorized quotes are an isolated checkout capability. Never let
+  // an inactive feature flag or unsupported payment type fall through to the
+  // legacy writer, which does not enforce the automatic approval receipt.
+  const localCheckout = localApprovedCheckoutEnabled();
+  if (deal.quote_approved_by === "automatic-quote-policy"
+    && (!localCheckout || paymentType !== "retainer")) {
+    return NextResponse.json({ error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" }, {
+      status: 409, headers: { "Cache-Control": "no-store" },
+    });
+  }
+
   const amount = calculatePaymentAmount(deal, paymentType);
   if (!Number.isFinite(amount) || amount <= 0) {
     return NextResponse.json(
@@ -92,11 +104,10 @@ export async function receivePaymentInstruction(
 
   // Exercise the new transactional path only against a local development
   // database. Hosted payment policy and existing callers keep their path.
-  if (paymentType === "retainer" && process.env.MS_LOCAL_APPROVED_CHECKOUT === "true"
-    && process.env.NODE_ENV !== "production"
-    && /^http:\/\/(?:localhost|127[.]0[.]0[.]1):[0-9]+\/?$/.test(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "")) {
+  if (paymentType === "retainer" && localCheckout) {
     const quoteApprovedAt = deal.quote_approved_at;
-    if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false) {
+    if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false
+      || (body.quoteVersion !== undefined && body.quoteVersion !== quoteApprovedAt)) {
       return NextResponse.json({ error: "APPROVED_RETAINER_REQUIRED" }, { status: 409 });
     }
     let session;
@@ -113,7 +124,7 @@ export async function receivePaymentInstruction(
       return NextResponse.json({ error: "WISE_INSTRUCTION_UNAVAILABLE" }, { status: 503 });
     }
 
-    const { data, error } = await supabase.rpc("issue_approved_retainer_instruction", {
+    const { data, error } = await supabase.rpc("issue_accepted_retainer_instruction", {
       p_matter_id: deal.id,
       p_quote_approved_at: quoteApprovedAt,
       p_amount: amount,
@@ -129,6 +140,10 @@ export async function receivePaymentInstruction(
       return NextResponse.json({
         error: reviewRequired ? "RETAINER_REVIEW_REQUIRED" : "WISE_INSTRUCTION_UNAVAILABLE",
       }, { status: reviewRequired ? 409 : 503 });
+    }
+    if (data.payment_url !== session.paymentUrl || data.reference !== session.reference
+      || Number(data.amount) !== amount || data.currency !== currency) {
+      return NextResponse.json({ error: "RETAINER_REVIEW_REQUIRED" }, { status: 409 });
     }
     return NextResponse.json({
       paymentUrl: data.payment_url,
