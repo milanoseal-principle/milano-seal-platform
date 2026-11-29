@@ -107,27 +107,33 @@ export async function POST(
         ? body.execution_date
         : now;
 
-    let updateQuery = supabase
-      .from("deals")
-      .update({
-        status: "in_execution",
-        deal_status: "in_execution",
-        execution_date: executionDate,
-        execution_at: now,
-        executed_at: now,
-        last_activity: now,
-      })
-      .eq("id", deal.id)
-      .eq("status", deal.status);
+    const canonicalUpdate = {
+      status: "in_execution",
+      deal_status: "in_execution",
+      executed_at: now,
+      last_activity: now,
+    };
+    const updateExecution = (values: Record<string, string>) => {
+      const query = supabase.from("deals").update(values).eq("id", deal.id).eq("status", deal.status);
+      return (deal.deal_status == null
+        ? query.is("deal_status", null)
+        : query.eq("deal_status", deal.deal_status))
+        .select()
+        .maybeSingle();
+    };
 
-    updateQuery =
-      deal.deal_status == null
-        ? updateQuery.is("deal_status", null)
-        : updateQuery.eq("deal_status", deal.deal_status);
-
-    const { data: updated, error: updateError } = await updateQuery
-      .select()
-      .maybeSingle();
+    // Fresh canonical schemas only store executed_at. Older hosted schemas
+    // also accept execution_date and execution_at. Retry only a schema-cache
+    // rejection of those optional columns, keeping the transition fence.
+    let result = await updateExecution({
+      ...canonicalUpdate,
+      execution_date: executionDate,
+      execution_at: now,
+    });
+    if (result.error?.code === "PGRST204" && /'(execution_date|execution_at)' column/.test(result.error.message)) {
+      result = await updateExecution(canonicalUpdate);
+    }
+    const { data: updated, error: updateError } = result;
 
     if (updateError || !updated) {
       return NextResponse.json(

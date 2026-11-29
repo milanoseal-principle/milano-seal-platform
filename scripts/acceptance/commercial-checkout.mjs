@@ -158,6 +158,15 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     await json(await schedule(), "schedule after verified settlement");
     assert.equal((await matter("status")).status, "scheduled");
     evidence.commercialStage = "synthetic-retainer-and-scheduling-verified";
+
+    const executionPath = `/api/deals/${matterId}/execute`;
+    assert.equal((await post(client, executionPath, {})).status(), 403);
+    await json(await post(operator, executionPath, {}), "start execution");
+    const executing = await matter("status,deal_status,executed_at");
+    assert.equal(executing.status, "in_execution");
+    assert.equal(executing.deal_status, "in_execution");
+    assert.ok(Number.isFinite(Date.parse(executing.executed_at)));
+    evidence.commercialStage = "synthetic-execution-start-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }
