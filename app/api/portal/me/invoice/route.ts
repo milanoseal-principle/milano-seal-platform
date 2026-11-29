@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { isPriceIssued } from "@/lib/pricing/priceIssued";
 import { financialArtifactPdf } from '@/lib/financial/artifact';
 import { NextRequest, NextResponse } from "next/server";
-import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
+import { approvedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import { getCurrentClientDeal } from "@/lib/portalAuth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildClientInvoiceSnapshot } from "@/lib/portalInvoice";
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     success: true,
     pricingStatus: approved ? "approved" : "pending_review",
-    ...(approved && localApprovedCheckoutEnabled() ? {
+    ...(approved && approvedCheckoutEnabled() ? {
       localQuoteCheckout: { quoteVersion: invoiceRow.quote_approved_at ?? null },
     } : {}),
     invoice: approved ? buildClientInvoiceSnapshot(invoiceRow) : null,

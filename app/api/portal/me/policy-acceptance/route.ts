@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
+import { approvedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import { getCurrentClientDeal } from "@/lib/portalAuth";
 import { acceptanceMismatch, SHA256_PATTERN, SURFACE_PATTERN, type PolicyVersionRow } from "@/lib/policy/acceptance";
 
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
   const versionId = typeof body.policy_version_id === "string" ? body.policy_version_id : "";
   const surface = typeof body.surface === "string" ? body.surface : "";
   if (surface === QUOTE_SURFACE) {
-    if (!localApprovedCheckoutEnabled()) return NextResponse.json({ ok: false }, { status: 404 });
+    if (!approvedCheckoutEnabled()) return NextResponse.json({ ok: false }, { status: 404 });
     if (req.headers.get("origin") !== req.nextUrl.origin) {
       return NextResponse.json({ ok: false, code: "ORIGIN_REQUIRED" }, { status: 403 });
     }
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const dealId = req.nextUrl.searchParams.get("deal_id");
   if (req.nextUrl.searchParams.get("surface") === QUOTE_SURFACE) {
-    if (!localApprovedCheckoutEnabled()) return NextResponse.json({ ok: false }, { status: 404 });
+    if (!approvedCheckoutEnabled()) return NextResponse.json({ ok: false }, { status: 404 });
     const server = await createClient();
     const { data: { user } } = await server.auth.getUser();
     if (!user?.id) return NextResponse.json({ ok: false, code: "UNAUTHORIZED" }, { status: 401 });

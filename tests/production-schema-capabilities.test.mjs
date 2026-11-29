@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {REQUIRED_SCHEMA,REQUIRED_RPCS,verifyProductionSchemaCapabilities} from '../scripts/verify-production-schema-capabilities.mjs';
+import {APPROVED_CHECKOUT_RPCS,REQUIRED_SCHEMA,REQUIRED_RPCS,verifyProductionSchemaCapabilities} from '../scripts/verify-production-schema-capabilities.mjs';
 const config={VERCEL_ENV:'production',NEXT_PUBLIC_SUPABASE_URL:'https://synthetic-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'isolated-not-a-credential'};
 function spec(){return {definitions:Object.fromEntries(Object.entries(REQUIRED_SCHEMA).map(([table,columns])=>[table,{properties:Object.fromEntries(columns.map(name=>[name,{}]))}])),paths:Object.fromEntries([...Object.keys(REQUIRED_SCHEMA).map(table=>['/'+table,{}]),...REQUIRED_RPCS.map(name=>['/rpc/'+name,{}])])};}
 test('nonproduction builds neither access credentials nor query a provider',async()=>{
@@ -28,4 +28,16 @@ test('compatible metadata makes one bounded read-only request and never claims l
 });
 test('credentials are not sent to an unexpected scheme, host or embedded credential URL',async()=>{
  for(const url of ['http://project.supabase.co','https://example.invalid','https://user:password@project.supabase.co','https://project.supabase.co/other'])await assert.rejects(()=>verifyProductionSchemaCapabilities({...config,NEXT_PUBLIC_SUPABASE_URL:url},()=>{throw Error('MUST_NOT_RUN')}),/TARGET_INVALID/);
+});
+
+test('hosted checkout opt-in requires every durable acceptance and retainer RPC', async () => {
+ const enabled = {...config, MS_HOSTED_APPROVED_CHECKOUT:'true'};
+ const fetchSpec = value => async () => ({ok:true,json:async()=>value});
+ const value = spec();
+ for (const rpc of APPROVED_CHECKOUT_RPCS) {
+  await assert.rejects(() => verifyProductionSchemaCapabilities(enabled, fetchSpec(value)), new RegExp('rpc:' + rpc));
+  value.paths['/rpc/' + rpc] = {};
+ }
+ const result = await verifyProductionSchemaCapabilities(enabled, fetchSpec(value));
+ assert.equal(result.rpcs, REQUIRED_RPCS.length + APPROVED_CHECKOUT_RPCS.length);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { reconcileCanonicalNotifications, sendPaymentClearedAlerts } from "@/lib/notifications/transactionalEmailAlerts";
+import { reconcileCanonicalNotifications, retryCanonicalNotification, sendPaymentClearedAlerts } from "@/lib/notifications/transactionalEmailAlerts";
 
 test("notification dispatch preserves uncertainty and fences concurrent retries", async (t) => {
   const env = {
@@ -20,6 +20,7 @@ test("notification dispatch preserves uncertainty and fences concurrent retries"
   type Row = Record<string, unknown>;
   const rows = new Map<string, Row>();
   const sends = new Map<string, number>();
+  const matterRecipients = new Map<string, string>();
   const outcomes = new Map<string, number | "network" | "missing">();
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
@@ -35,6 +36,11 @@ test("notification dispatch preserves uncertainty and fences concurrent retries"
     }
     assert.equal(url.hostname, "notification-fixture.supabase.co");
     if (url.pathname.endsWith("/rpc/pending_matter_notification_events")) return Response.json([]);
+    if (url.pathname.endsWith("/deals")) {
+      const matter = url.searchParams.get("id")?.slice(3) ?? "";
+      const email = matterRecipients.get(matter);
+      return Response.json(email ? [{ deal_id: "FIXTURE", email }] : []);
+    }
     assert.ok(url.pathname.endsWith("/notifications"));
     if (request.method === "POST") {
       const row = await request.json() as Row;
@@ -86,6 +92,33 @@ test("notification dispatch preserves uncertainty and fences concurrent retries"
       assert.equal(sends.get(clientEmail), 1);
     }
   }
+
+  const matter = "canonical-fixture";
+  const recipient = "canonical@example.invalid";
+  const key = `${matter}:matter_quote_ready:${recipient}`;
+  const notification = {
+    id: "canonical-row", idempotency_key: key, deal_id: matter, recipient_email: recipient,
+    type: "matter_quote_ready", metadata: { event: "quote_ready" }, template_id: "canonical_matter_lifecycle_v1",
+    status: "failed", delivery_status: "failed", error_classification: "provider_rejected",
+    delivery_attempts: 1, next_send_at: "2000-01-01", channel: "email", provider: "resend", send_claim: null,
+  };
+  rows.set(key, notification);
+  matterRecipients.set(matter, "different@example.invalid");
+  assert.equal(await retryCanonicalNotification(notification.id), "ineligible");
+  matterRecipients.set(matter, recipient);
+
+  notification.delivery_status = "unknown";
+  assert.equal(await retryCanonicalNotification(notification.id), "ineligible");
+  notification.delivery_status = "failed";
+  assert.equal(sends.get(recipient), undefined);
+
+  const retries = await Promise.all([
+    retryCanonicalNotification(notification.id), retryCanonicalNotification(notification.id),
+  ]);
+  assert.deepEqual(retries.sort(), ["attempted", "ineligible"]);
+  assert.equal(sends.get(recipient), 1);
+  assert.equal(notification.delivery_status, "provider_accepted");
+  assert.equal(await retryCanonicalNotification(notification.id), "ineligible");
 
   rows.set("interrupted", {
     id: "interrupted", delivery_status: "pending", send_claim: "prior-worker",

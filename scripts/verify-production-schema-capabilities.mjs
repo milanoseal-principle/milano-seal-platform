@@ -30,6 +30,10 @@ export const REQUIRED_RPCS = Object.freeze([
   'lookup_intake_submission','claim_intake_submission','complete_intake_submission','persist_review_intake_receipt',
   'claim_fenced_review_intake','persist_fenced_review_intake','complete_fenced_review_intake',
 ]);
+export const APPROVED_CHECKOUT_RPCS = Object.freeze([
+  'read_client_quote_offer', 'accept_client_quote_offer', 'issue_accepted_retainer_instruction',
+]);
+
 export async function verifyProductionSchemaCapabilities(env=process.env,fetcher=fetch) {
   if(env.VERCEL_ENV!=='production')return {status:'NOT_RUN_NON_PRODUCTION_BUILD'};
   if(!env.NEXT_PUBLIC_SUPABASE_URL||!env.SUPABASE_SERVICE_ROLE_KEY)throw Error('PRODUCTION_SCHEMA_PREFLIGHT_BINDINGS_REQUIRED');
@@ -45,9 +49,10 @@ export async function verifyProductionSchemaCapabilities(env=process.env,fetcher
     if(!paths['/'+table]||!schemas[table]){missing.push('table:'+table);continue;}
     for(const column of columns)if(!Object.hasOwn(schemas[table].properties??{},column))missing.push('column:'+table+'.'+column);
   }
-  for(const rpc of REQUIRED_RPCS)if(!paths['/rpc/'+rpc])missing.push('rpc:'+rpc);
+  const rpcs = env.MS_HOSTED_APPROVED_CHECKOUT === 'true' ? [...REQUIRED_RPCS, ...APPROVED_CHECKOUT_RPCS] : REQUIRED_RPCS;
+  for(const rpc of rpcs)if(!paths['/rpc/'+rpc])missing.push('rpc:'+rpc);
   if(missing.length)throw Error('PRODUCTION_SCHEMA_CAPABILITIES_MISSING: '+missing.join(', '));
-  return {status:'CAPABILITIES_PRESENT_NOT_LIVE_CERTIFICATION',tables:Object.keys(REQUIRED_SCHEMA).length,rpcs:REQUIRED_RPCS.length};
+  return {status:'CAPABILITIES_PRESENT_NOT_LIVE_CERTIFICATION',tables:Object.keys(REQUIRED_SCHEMA).length,rpcs:rpcs.length};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{const result=await verifyProductionSchemaCapabilities();console.log('Production schema preflight: '+result.status);}

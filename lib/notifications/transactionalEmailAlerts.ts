@@ -51,8 +51,25 @@ const SETTLED_DELIVERY = new Set(["provider_accepted", "delivered", "bounced", "
 
 // Claim one evidence row per (matter, type, recipient) before sending so concurrent retries
 // cannot send twice. A failed claim may be retried; an accepted/delivered one never resends.
-async function claim(input: NotificationInput): Promise<{ id: string; attempts: number; token:string } | null> {
+async function claim(input: NotificationInput, retryId?: string): Promise<{ id: string; attempts: number; token:string } | null> {
   const admin=createAdminClient();const idempotencyKey=notificationIdempotencyKey(input.matterId??'corporate',input.type,input.recipient);
+  if (retryId) {
+    const { data: existing } = await admin.from('notifications').select('delivery_attempts')
+      .eq('id', retryId).eq('idempotency_key', idempotencyKey).maybeSingle();
+    if (!existing) return null;
+    const attempts = Number(existing.delivery_attempts);
+    const token = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const result = await admin.from('notifications').update({
+      send_claim: token, send_claimed_at: now, attempted_at: now, delivery_attempts: attempts + 1,
+    }).eq('id', retryId).eq('idempotency_key', idempotencyKey).eq('delivery_attempts', attempts)
+      .lt('delivery_attempts', 3).eq('status', 'failed').eq('delivery_status', 'failed')
+      .eq('error_classification', 'provider_rejected').eq('template_id', 'canonical_matter_lifecycle_v1')
+      .eq('channel', 'email').eq('provider', 'resend').is('send_claim', null)
+      .is('provider_message_id', null).is('provider_accepted_at', null).is('provider_event_id', null)
+      .lte('next_send_at', now).select('id').maybeSingle();
+    return result.data ? { id: retryId, attempts, token } : null;
+  }
   const {error}=await admin.from('notifications').insert({deal_id:input.matterId,recipient_email:input.recipient,channel:'email',type:input.type,template_id:input.type,template_version:'1',subject:input.subject,
     message: `${input.type} for ${input.matterReference}`,status:'pending',provider:'resend',delivery_status:'pending',delivery_attempts:0,idempotency_key:idempotencyKey,correlation_id:input.matterId,queued_at:new Date().toISOString(),metadata:{evidence_scope:'provider_acceptance_only',final_delivery_proven:false}});
   if(error?.code && error?.code !== "23505")return null;
@@ -92,15 +109,15 @@ async function record(claimed: { id: string; attempts: number; token:string }, i
   if(result.error||!result.data?.length)console.error('[notification] SEND_OUTCOME_RECORD_NOT_CONFIRMED',{notification_id:claimed.id});
 }
 
-async function sendOne(input: NotificationInput & { html: string }) {
+async function sendOne(input: NotificationInput & { html: string }, retryId?: string) {
   const recipient = input.recipient.trim().toLowerCase();
   if (!recipient || (await alreadySent(input.matterId, recipient, input.type))) return;
-  const claimed = await claim({ ...input, recipient });
+  const claimed = await claim({ ...input, recipient }, retryId);
   if (!claimed) return;
 
   if (!process.env.RESEND_API_KEY) {
     await record(claimed, { status: "failed", errorMessage: "RESEND_API_KEY_MISSING", errorClassification: "configuration" });
-    return;
+    return true;
   }
 
   try {
@@ -118,7 +135,7 @@ async function sendOne(input: NotificationInput & { html: string }) {
         errorMessage: result.error?.message ?? "Resend acceptance not observed",
         errorClassification: classifyResendSendError(result.error?.statusCode),
       });
-      return;
+      return true;
     }
     await record(claimed, { status: "sent", providerMessageId: result.data?.id ?? null });
   } catch (error) {
@@ -128,6 +145,7 @@ async function sendOne(input: NotificationInput & { html: string }) {
       errorClassification: "transport_error",
     });
   }
+  return true;
 }
 
 function shell(title: string, body: string) {
@@ -592,6 +610,35 @@ async function flagStalledNotificationSends(admin: ReturnType<typeof createAdmin
     .lt("send_claimed_at", cutoff).not("send_claim", "is", null).select("id");
   if (flagged.error) throw Error("NOTIFICATION_STALLED_CLAIMS_NOT_RECORDED");
   return flagged.data?.length ?? 0;
+}
+
+/** Retry only the original canonical lifecycle record after a definitive send rejection. */
+export async function retryCanonicalNotification(notificationId: string) {
+  const admin = createAdminClient();
+  if (!process.env.RESEND_API_KEY) return "ineligible";
+  const { data: row, error } = await admin.from("notifications")
+    .select("id,deal_id,recipient_email,type,metadata")
+    .eq("id", notificationId).eq("template_id", "canonical_matter_lifecycle_v1")
+    .eq("delivery_status", "failed").eq("error_classification", "provider_rejected")
+    .is("send_claim", null).is("provider_message_id", null).maybeSingle();
+  if (error || !row?.deal_id || !row.recipient_email) return "ineligible";
+
+  const event = row.metadata?.event as NotificationEvent;
+  if (!Object.hasOwn(NOTIFICATION_COPY, event)) return "ineligible";
+  const copy = NOTIFICATION_COPY[event];
+  const { data: matter } = await admin.from("deals").select("deal_id,email")
+    .eq("id", row.deal_id).maybeSingle();
+  if (matter?.email?.trim().toLowerCase() !== row.recipient_email) return "ineligible";
+  const reference = matter?.deal_id ?? row.deal_id;
+  const attempted = await sendOne({
+    matterId: row.deal_id,
+    matterReference: reference,
+    recipient: row.recipient_email,
+    type: row.type,
+    subject: copy.subject,
+    html: clientLifecycleEmailHtml(copy.subject, copy.body, reference),
+  }, row.id);
+  return attempted ? "attempted" : "ineligible";
 }
 
 /** Bounded replay from actual canonical state events and the existing notification rows. */
