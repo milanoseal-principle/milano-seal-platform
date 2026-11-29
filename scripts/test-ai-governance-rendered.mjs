@@ -21,7 +21,7 @@ try{
   await page.getByRole('button',{name:'Tasks',exact:true}).focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:'Queue task',exact:true}).click();assert.equal(requests.length,0,'Required fields cannot silently submit');
   await page.getByLabel('Task purpose (10–200 characters)').fill('Controlled synthetic corporate evidence check');await page.getByLabel('Total task budget in micro-USD (maximum 100000)').fill('1000');await page.getByLabel('Approved source IDs, separated by commas or lines').fill('fixture:approved');await page.getByRole('button',{name:'Queue task',exact:true}).click();await page.getByRole('status').first().filter({hasText:'Action recorded'}).waitFor();
   assert.equal(requests[0].body.tool_id,'read_board_evidence');assert.ok(requests[0].body.idempotency_key);assert.equal('actor_id' in requests[0].body,false);
-  await page.reload({waitUntil:'networkidle'});await page.getByRole('button',{name:'Tasks',exact:true}).click();await page.getByRole('heading',{name:'Controlled synthetic corporate evidence check'}).waitFor();
+  await page.reload({waitUntil:'networkidle'});await page.getByRole('status').first().filter({hasText:'Persisted state loaded'}).waitFor();await page.getByRole('button',{name:'Tasks',exact:true}).click();await page.getByRole('heading',{name:'Controlled synthetic corporate evidence check'}).waitFor();
   const png=await page.screenshot({path:`${out}/task-${width}.png`,fullPage:true});assert.equal(png.readUInt32BE(16),width);assert.deepEqual(errors,[]);evidence.push({width,status:'PASS',runtime_errors:errors,transport:'INTERCEPTED',hosted_certification:false});
   await page.close();
  }

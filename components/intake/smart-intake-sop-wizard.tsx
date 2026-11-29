@@ -614,7 +614,7 @@ export function SmartIntakeSOPWizard({ initialTier = "priority", prefill, courte
         <div className="h-px bg-[rgba(198,165,90,0.14)]"><div className="h-px bg-[var(--ms-gold)] transition-all" style={{ width: `${progress}%` }} /></div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-[rgba(198,165,90,0.28)] bg-[linear-gradient(180deg,rgba(13,13,15,.97),rgba(7,7,8,.99))] shadow-[0_30px_80px_rgba(0,0,0,.55)]">
+      <fieldset disabled={!draftReady} aria-busy={!draftReady} className="min-w-0 overflow-hidden rounded-2xl border border-[rgba(198,165,90,0.28)] bg-[linear-gradient(180deg,rgba(13,13,15,.97),rgba(7,7,8,.99))] shadow-[0_30px_80px_rgba(0,0,0,.55)]">
         <div className="px-5 py-7 sm:px-10 sm:py-10">
           {step === 1 && (
             <>
@@ -837,7 +837,7 @@ export function SmartIntakeSOPWizard({ initialTier = "priority", prefill, courte
             </>
           )}
         </div>
-      </div>
+      </fieldset>
 
       <div className="mt-6 flex items-center justify-center gap-2 text-center text-[10px] uppercase tracking-[0.1em] text-[rgba(198,165,90,0.48)]"><Check className="h-3 w-3" />Payment-gated scheduling · Secure Matter intake</div>
     </div>
