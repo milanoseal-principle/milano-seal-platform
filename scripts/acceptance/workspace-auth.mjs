@@ -54,6 +54,7 @@ const evidence = {
 };
 const proofFile = process.env.MILANO_ACCEPTANCE_RESULT ?? "/tmp/milano-workspace-acceptance.json";
 const namespace = randomUUID();
+const clientEmail = `client.${namespace}@example.invalid`;
 const users = [];
 let browser;
 let server;
@@ -116,6 +117,32 @@ try {
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, headless: true });
+  stage = "intake-replay";
+  const intake = await browser.newContext();
+  let matterId;
+  try {
+    const headers = { origin: appOrigin };
+    const token = await intake.request.get(appOrigin + "/api/intake/idempotency", { headers });
+    assert.ok(token.ok(), "Intake token could not be created");
+    const data = { name: "Acceptance Client", email: clientEmail, document_type: "affidavit", country: "Italy" };
+    const initial = await intake.request.post(appOrigin + "/api/intake", { headers, data, timeout: 90000 });
+    assert.ok(initial.ok(), `Intake failed with status ${initial.status()}`);
+    // Discard the first successful body and submit the same request with the same cookie.
+    await initial.dispose();
+    const replay = await intake.request.post(appOrigin + "/api/intake", { headers, data, timeout: 90000 });
+    assert.ok(replay.ok(), `Intake replay failed with status ${replay.status()}`);
+    const receipt = await replay.json();
+    const persisted = await admin.from("deals").select("id,deal_id,payment_confirmed,quote_review_required").eq("email", clientEmail).single();
+    assert.equal(persisted.error, null, "Replay must produce one durable Matter");
+    assert.equal(persisted.data.deal_id, receipt.deal_id);
+    assert.equal(persisted.data.payment_confirmed, false);
+    assert.equal(persisted.data.quote_review_required, true);
+    matterId = persisted.data.id;
+    evidence.intakeReplayPersistedOnce = true;
+  } finally {
+    await intake.close();
+  }
+
   for (const [label, role, home, target, denied] of workspaces) {
     const result = { role: label, passedAssertions: 0, result: "FAIL" };
     evidence.roles.push(result);
@@ -163,6 +190,34 @@ try {
       assert.equal(rejected.status(), 307);
       assert.equal(new URL(rejected.headers().location, appOrigin).pathname, home);
       result.passedAssertions++;
+      if (label === "client") {
+        stage = "client-matter-visibility";
+        const invoicePath = appOrigin + "/api/portal/me/invoice?deal_id=" + matterId;
+        const invoice = await context.request.get(invoicePath, { maxRedirects: 0 });
+        assert.equal(invoice.status(), 200);
+        assert.equal((await invoice.json()).pricingStatus, "pending_review");
+        const unrelatedPassword = randomUUID();
+        const unrelated = await admin.auth.admin.createUser({
+          email: `unrelated.${namespace}@example.invalid`,
+          password: unrelatedPassword, email_confirm: true, app_metadata: { role: "client" },
+        });
+        assert.ok(unrelated.data.user?.id, "Unrelated client fixture could not be provisioned");
+        users.push(unrelated.data.user.id);
+        // Use real Auth and the application login endpoint for a separate cookie jar.
+        // The password is generated independently and lives only in this process.
+        const other = await browser.newContext();
+        try {
+          const session = await other.request.post(appOrigin + "/api/auth/login", {
+            data: { email: unrelated.data.user.email, password: unrelatedPassword },
+          });
+          assert.equal(session.status(), 200);
+          const forbidden = await other.request.get(invoicePath, { maxRedirects: 0 });
+          assert.equal(forbidden.status(), 404);
+          evidence.unrelatedClientInvoiceDenied = true;
+        } finally {
+          await other.close();
+        }
+      }
       result.result = "PASS";
     } finally {
       await context.close();
