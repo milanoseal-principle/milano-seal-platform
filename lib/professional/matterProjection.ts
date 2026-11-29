@@ -5,6 +5,8 @@
 // exception notes, other professionals, Wise webhook payloads, signing
 // credentials or internal risk scores.
 
+import { projectMatterFinance } from "@/lib/financial/projection";
+
 export const RECEIVING_AUTHORITY_DISCLAIMER =
   "Final acceptance is determined by the receiving authority.";
 
@@ -38,6 +40,15 @@ export interface ProfessionalMatterSource {
   payment_status?: string | null;
   payment_confirmed?: boolean | null;
   balance_payment_status?: string | null;
+  balance_paid_at?: string | null;
+  balance_amount_received?: number | null;
+  final_total?: number | null;
+  invoice_retainer?: number | null;
+  invoice_balance?: number | null;
+  amount_due?: number | null;
+  amount_paid?: number | null;
+  currency?: string | null;
+  payment_settlement_status?: string | null;
   quote_review_required?: boolean | null;
   quote_approved_at?: string | null;
   apostille_required?: boolean | null;
@@ -46,6 +57,8 @@ export interface ProfessionalMatterSource {
   apostille_at?: string | null;
   shipped_at?: string | null;
   delivered_at?: string | null;
+  delivery_timestamp?: string | null;
+  delivery_status?: string | null;
   completed_at?: string | null;
   courier_status?: string | null;
   created_at?: string | null;
@@ -82,6 +95,15 @@ export const PROFESSIONAL_MATTER_COLUMNS = [
   "payment_status",
   "payment_confirmed",
   "balance_payment_status",
+  "balance_paid_at",
+  "balance_amount_received",
+  "final_total",
+  "invoice_retainer",
+  "invoice_balance",
+  "amount_paid",
+  "amount_due",
+  "currency",
+  "payment_settlement_status",
   "quote_review_required",
   "quote_approved_at",
   "apostille_required",
@@ -89,9 +111,9 @@ export const PROFESSIONAL_MATTER_COLUMNS = [
   "executed_at",
   "apostille_at",
   "shipped_at",
-  "delivered_at",
+  "delivery_timestamp",
   "completed_at",
-  "courier_status",
+  "delivery_status",
   "created_at",
 ] as const;
 
@@ -124,12 +146,12 @@ const isPaid = (m: ProfessionalMatterSource) =>
   lower(m.payment_status) === "paid" || m.payment_confirmed === true;
 const paymentSubmitted = (m: ProfessionalMatterSource) =>
   ["pending", "observed_pending", "processing"].includes(lower(m.payment_status));
-const courier = (m: ProfessionalMatterSource) => lower(m.courier_status);
+const courier = (m: ProfessionalMatterSource) => lower(m.delivery_status ?? m.courier_status);
 
 export function professionalStage(m: ProfessionalMatterSource): ProfessionalStatusCopy {
   const dealStatus = lower(m.deal_status);
   if (m.completed_at || dealStatus === "completed") return "Completed";
-  if (m.delivered_at || courier(m) === "delivered") return "Delivered";
+  if (m.delivery_timestamp || m.delivered_at || courier(m) === "delivered") return "Delivered";
   if (m.shipped_at || ["in_transit", "out_for_delivery", "customs_watch"].includes(courier(m))) {
     return "In transit";
   }
@@ -164,7 +186,12 @@ const NEXT_ACTION: Record<ProfessionalStatusCopy, string> = {
 };
 
 function paymentPosture(m: ProfessionalMatterSource): string {
-  if (lower(m.balance_payment_status) === "paid" || (m.completed_at && isPaid(m))) return "Paid in full";
+  const finance = projectMatterFinance({ ...m }, [])?.projection;
+  if (finance?.financiallyCleared) return "Paid in full";
+  if (finance?.financialException || ["partially_refunded", "refunded", "reversed"].includes(lower(m.balance_payment_status))) {
+    return "Financial review required";
+  }
+  if (finance?.retainerSatisfied && finance.outstandingCents > 0) return "Retainer verified — final balance outstanding";
   if (isPaid(m)) {
     return m.apostille_at || m.shipped_at ? "Final balance due" : "Deposit confirmed";
   }
@@ -188,7 +215,7 @@ function authenticationStage(m: ProfessionalMatterSource): string {
 }
 
 function courierStage(m: ProfessionalMatterSource): string {
-  if (m.delivered_at || courier(m) === "delivered") return "Delivered";
+  if (m.delivery_timestamp || m.delivered_at || courier(m) === "delivered") return "Delivered";
   if (m.shipped_at || ["in_transit", "out_for_delivery", "customs_watch"].includes(courier(m))) return "In transit";
   if (courier(m) === "label_created") return "Preparing dispatch";
   return "Not dispatched";

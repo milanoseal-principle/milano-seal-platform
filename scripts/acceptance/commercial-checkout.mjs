@@ -112,6 +112,20 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(cents(invoice.invoice.finalTotal), offer.total_cents);
     assert.equal(cents(invoice.invoice.retainer), offer.retainer_cents);
     assert.equal(cents(invoice.invoice.balance), offer.final_balance_cents);
+    const projectedFinance = async () => {
+      const customer = await json(await client.get(origin + `/api/portal/me/invoice?deal_id=${matterId}`), "read projected client finance");
+      const operations = await json(await operator.get(origin + `/api/deals/${matterId}`), "read projected operator finance");
+      const finance = await json(await founder.get(origin + `/api/deals/${matterId}`), "read projected founder finance");
+      assert.equal(customer.providerFinance, undefined);
+      assert.equal(customer.invoice.providerFinance, undefined);
+      assert.equal(operations.providerFinance, undefined);
+      assert.ok(finance.providerFinance);
+      const projection = customer.invoice.financialProjection;
+      assert.equal(projection.matterId, matterId);
+      assert.deepEqual(operations.financialProjection, projection);
+      assert.deepEqual(finance.financialProjection, projection);
+      return { projection, provider: finance.providerFinance };
+    };
     const pay = () => post(client, `/api/deals/${matterId}/pay`, { paymentType: "retainer", quoteVersion: quote.quote_approved_at });
     const firstInstruction = await pay();
     assert.equal(firstInstruction.status(), 200);
@@ -159,6 +173,11 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(cents(paid.invoice_balance), cents(quote.invoice_balance));
     await json(await schedule(), "schedule after verified settlement");
     assert.equal((await matter("status")).status, "scheduled");
+    const retainerFinance = (await projectedFinance()).projection;
+    assert.equal(retainerFinance.validCollectionCents, offer.retainer_cents);
+    assert.equal(retainerFinance.outstandingCents, offer.final_balance_cents);
+    assert.equal(retainerFinance.retainerSatisfied, true);
+    assert.equal(retainerFinance.financiallyCleared, false);
     evidence.commercialStage = "synthetic-retainer-and-scheduling-verified";
 
     const executionPath = `/api/deals/${matterId}/execute`;
@@ -226,6 +245,11 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal((await balance()).status(), 409);
     assert.equal((await release()).status(), 409);
     assert.equal((await matter("is_paid_and_released")).is_paid_and_released, false);
+    const finalFinance = await projectedFinance();
+    assert.equal(finalFinance.projection.historicalGrossCollectionCents, offer.total_cents);
+    assert.equal(finalFinance.projection.validCollectionCents, offer.total_cents);
+    assert.equal(finalFinance.projection.financiallyCleared, true);
+    assert.deepEqual(finalFinance.provider, { providerFeeCents: 1, providerNetPayoutCents: offer.total_cents - 1 });
     evidence.commercialStage = "synthetic-final-balance-verified-release-still-gated";
 
     // Roll back a full reversal and verify the live fixture can still release.
@@ -362,6 +386,14 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     const replacement = await balance();
     assert.equal(replacement.status(), 409);
     assert.equal((await replacement.json()).error, "FINAL_BALANCE_REPLACEMENT_REVIEW_REQUIRED");
+    const reversedFinance = (await projectedFinance()).projection;
+    assert.equal(reversedFinance.historicalGrossCollectionCents, offer.total_cents);
+    assert.equal(reversedFinance.invalidatedCollectionCents, offer.final_balance_cents);
+    assert.equal(reversedFinance.validCollectionCents, offer.retainer_cents);
+    assert.equal(reversedFinance.outstandingCents, offer.final_balance_cents);
+    assert.equal(reversedFinance.financiallyCleared, false);
+    assert.equal(reversedFinance.replacementReviewRequired, true);
+    assert.equal(reversedFinance.instruction, null);
     evidence.commercialStage = "synthetic-final-balance-invalidation-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
