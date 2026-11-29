@@ -55,7 +55,7 @@ end;
 $$;
 
 create function public.issue_final_balance_instruction(
-  p_matter_id uuid, p_amount numeric, p_currency text, p_reference text,
+  p_matter_id uuid, p_actor_id uuid, p_amount numeric, p_currency text, p_reference text,
   p_url text, p_description text
 )
 returns table(payment_url text, reference text, amount numeric, currency text,
@@ -66,8 +66,23 @@ declare
   d public.deals;
   instruction public.payments;
   due numeric;
+  actor_kind text;
 begin
   select * into strict d from public.deals where id = p_matter_id for update;
+  select case when u.raw_app_meta_data->>'role' in
+    ('owner','founder','founder_admin','admin','admin_operator','operator','ops_manager',
+     'execution_coordinator','apostille_coordinator','finance','finance_operator','client_support','compliance_reviewer')
+    then 'operator' else 'client' end into actor_kind
+  from auth.users u where u.id = p_actor_id
+    and coalesce(u.raw_app_meta_data->>'disabled', 'false') <> 'true'
+    and (u.banned_until is null or u.banned_until <= clock_timestamp())
+    and (u.raw_app_meta_data->>'role' in
+      ('owner','founder','founder_admin','admin','admin_operator','operator','ops_manager',
+       'execution_coordinator','apostille_coordinator','finance','finance_operator','client_support','compliance_reviewer')
+      or (u.email_confirmed_at is not null and lower(btrim(u.email)) = lower(btrim(d.email))));
+  if actor_kind is null then
+    raise exception 'FINAL_BALANCE_AUTHORIZATION_REQUIRED' using errcode = '42501';
+  end if;
   due := public.accepted_final_balance_due(d);
   if d.balance_paid_at is not null or d.balance_payment_status = 'paid'
     or d.balance_amount_received is not null and d.balance_amount_received <> 0
@@ -106,6 +121,9 @@ begin
   values (d.id, p_url, p_reference, 'final_balance', due, d.currency, p_description, 'awaiting_payment', d.client_name, d.email)
   returning * into instruction;
   update public.deals set balance_payment_link = p_url, balance_payment_status = 'pending' where id = d.id;
+  insert into public.matter_evidence_ledger (matter_id,event_type,domain,actor_type,actor_id,source,source_reference,metadata)
+  values (d.id,'FINAL_BALANCE_INSTRUCTION_ISSUED','payment',actor_kind,p_actor_id,'final-balance-authority',
+    p_reference,jsonb_build_object('payment_id',instruction.id,'amount',due,'currency',d.currency));
   return query select instruction.wise_payment_url, instruction.wise_reference, instruction.payment_amount,
     instruction.payment_currency, instruction.payment_description, instruction.payment_status, false;
 end;
@@ -190,10 +208,10 @@ end;
 $$;
 
 revoke all on function public.accepted_final_balance_due(public.deals) from public, anon, authenticated, service_role;
-revoke all on function public.issue_final_balance_instruction(uuid,numeric,text,text,text,text),
+revoke all on function public.issue_final_balance_instruction(uuid,uuid,numeric,text,text,text,text),
   public.confirm_wise_final_balance_from_provider_notification(uuid,text,text,numeric,numeric,numeric,text,timestamptz,text,text)
   from public, anon, authenticated;
-grant execute on function public.issue_final_balance_instruction(uuid,numeric,text,text,text,text),
+grant execute on function public.issue_final_balance_instruction(uuid,uuid,numeric,text,text,text,text),
   public.confirm_wise_final_balance_from_provider_notification(uuid,text,text,numeric,numeric,numeric,text,timestamptz,text,text)
   to service_role;
 
