@@ -169,13 +169,19 @@ try {
       });
       const page = await context.newPage();
       stage = "browser-login";
-      await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: 90000 });
-      await page.getByLabel("Email Address", { exact: true }).fill(email);
-      await page.getByLabel("Password", { exact: true }).fill(password);
-      const [login] = await Promise.all([
-        page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: 90000 }),
-        page.getByRole("button", { name: "Continue Securely" }).click(),
-      ]);
+      let login;
+      if (commercialOnly) {
+        login = await context.request.post(appOrigin + "/api/auth/login", { data: { email, password }, maxRedirects: 0 });
+        await page.goto(appOrigin + home, { waitUntil: "domcontentloaded", timeout: 90000 });
+      } else {
+        await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: 90000 });
+        await page.getByLabel("Email Address", { exact: true }).fill(email);
+        await page.getByLabel("Password", { exact: true }).fill(password);
+        [login] = await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: 90000 }),
+          page.getByRole("button", { name: "Continue Securely" }).click(),
+        ]);
+      }
       assert.equal(login.status(), 200);
       assert.equal((await login.json()).role, role);
       result.passedAssertions++;
@@ -230,6 +236,15 @@ try {
       await context.close();
     }
   }
+  stage = "provision-release-authority";
+  const releaseEmail = `release-founder.${namespace}@example.invalid`;
+  const releasePassword = randomUUID();
+  const releaseUser = await admin.auth.admin.createUser({
+    email: releaseEmail, password: releasePassword, email_confirm: true, app_metadata: { role: "founder_admin" },
+  });
+  assert.ok(releaseUser.data.user?.id);
+  users.push(releaseUser.data.user.id);
+  credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   stage = "commercial-checkout";
   await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace });
   evidence.result = "PASS";

@@ -5,6 +5,7 @@ import {
   generateWisePaymentSession,
 } from "@/lib/wise/payments";
 import { approvedCheckoutEnabled, localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
+import type { PaymentActor } from "@/lib/payments/authorizePaymentRequest";
 import type { PaymentType } from "@/lib/wise/reference";
 
 
@@ -28,6 +29,7 @@ export async function receivePaymentInstruction(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
   adminFactory: typeof createAdminClient = createAdminClient,
+  actor?: PaymentActor,
 ) {
   const { id } = await params;
   if (!id) {
@@ -86,6 +88,46 @@ export async function receivePaymentInstruction(
     return NextResponse.json({ error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" }, {
       status: 409, headers: { "Cache-Control": "no-store" },
     });
+  }
+
+  if (paymentType === "final_balance") {
+    if (!actor || actor.kind === "intake_capability") {
+      return NextResponse.json({ error: "FINAL_BALANCE_AUTHORIZATION_REQUIRED" }, { status: 403 });
+    }
+    // The stored invoice amount is only a proposal to the locked authority.
+    // Full settlement, acceptance, and replay are checked inside the RPC.
+    const amount = Number(deal.invoice_balance);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return NextResponse.json({ error: "FINAL_BALANCE_REVIEW_REQUIRED" }, { status: 409 });
+    }
+    const currency = String(deal.currency ?? "");
+    let session;
+    try {
+      session = await generateWisePaymentSession({
+        matterId: deal.id, matterReference: deal.deal_id, paymentType, amount, currency,
+      });
+    } catch {
+      return NextResponse.json({ error: "WISE_INSTRUCTION_UNAVAILABLE" }, { status: 503 });
+    }
+    const { data, error } = await supabase.rpc("issue_final_balance_instruction", {
+      p_matter_id: deal.id, p_actor_id: actor.userId, p_amount: amount, p_currency: currency,
+      p_reference: session.reference, p_url: session.paymentUrl, p_description: session.description,
+    }).single<{
+      payment_url: string; reference: string; amount: number; currency: string;
+      description: string; payment_status: string; existing: boolean;
+    }>();
+    if (error || !data) {
+      if (error?.code === "42501") {
+        return NextResponse.json({ error: "FINAL_BALANCE_AUTHORIZATION_REQUIRED" }, { status: 403 });
+      }
+      const review = error?.code === "22023" || error?.code === "P0002";
+      return NextResponse.json({ error: review ? "FINAL_BALANCE_REVIEW_REQUIRED" : "WISE_INSTRUCTION_UNAVAILABLE" },
+        { status: review ? 409 : 503, headers: { "Cache-Control": "no-store" } });
+    }
+    return NextResponse.json({
+      paymentUrl: data.payment_url, reference: data.reference, amount: Number(data.amount),
+      currency: data.currency, description: data.description, status: data.payment_status, existing: data.existing,
+    }, { headers: { "Cache-Control": "no-store" } });
   }
 
   const amount = calculatePaymentAmount(deal, paymentType);

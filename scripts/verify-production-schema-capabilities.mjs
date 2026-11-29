@@ -23,6 +23,7 @@ export const REQUIRED_RPCS = Object.freeze([
   'missing_required_policy_acceptances','issue_financial_artifact','append_custody_event','record_document_release',
   'governance_claim','governance_finish','governance_command','institutional_route_is_verified',
   'reconcile_shipment_leg_label','record_shipment_leg_label_tracking',
+  'issue_final_balance_instruction','confirm_wise_final_balance_from_provider_notification',
   // Public endpoints fail closed without it: a deploy before the migration must not go live.
   'consume_public_request_limit',
   // Intake replay receipts are accessible only through service-role RPCs; the

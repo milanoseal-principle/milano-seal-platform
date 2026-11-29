@@ -85,7 +85,8 @@ export async function POST(req: NextRequest) {
   }
 
   const actor = `operator:${auth.user.email ?? auth.user.id}`;
-  const { data: result, error } = await admin.rpc("confirm_wise_payment_from_provider_notification", {
+  const finalBalance = paymentReference === `${deal.deal_id}-F`;
+  const evidence = {
     p_deal_id: matterId,
     p_payment_reference: paymentReference,
     p_provider_resource_id: providerResourceId,
@@ -96,13 +97,16 @@ export async function POST(req: NextRequest) {
     p_settled_at: settledAt,
     p_evidence_locator: evidenceLocator,
     p_actor: actor,
-  });
+  };
+  const { data: result, error } = finalBalance
+    ? await admin.rpc("confirm_wise_final_balance_from_provider_notification", evidence)
+    : await admin.rpc("confirm_wise_payment_from_provider_notification", evidence);
 
   if (error) {
     return NextResponse.json({ error: "WISE_RECOVERY_REJECTED", detail: error.message }, { status: 409 });
   }
 
-  await admin
+  if (!finalBalance) await admin
     .from("wise_reconciliation_exceptions")
     .update({
       status: "resolved",

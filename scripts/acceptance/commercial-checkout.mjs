@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { PDFDocument } from "pdf-lib";
 
 const surface = "client_quote_acceptance";
 const cents = value => Math.round(Number(value) * 100);
@@ -34,6 +35,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
 
   try {
     const founder = await login("founder");
+    const releaseFounder = await login("release-founder");
     const operator = await login("operator");
     const client = await login("client");
 
@@ -167,6 +169,128 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(executing.deal_status, "in_execution");
     assert.ok(Number.isFinite(Date.parse(executing.executed_at)));
     evidence.commercialStage = "synthetic-execution-start-verified";
+
+    const retainerColumns = "payment_status,payment_confirmed,payment_confirmed_at,payment_settlement_status,amount_paid,amount_due,wise_reference,wise_transaction_reference";
+    const originalRetainer = await matter(retainerColumns);
+    const release = () => post(releaseFounder, `/api/deals/${matterId}/release`, {});
+    assert.equal((await release()).status(), 409);
+
+    evidence.commercialStage = "final-balance-issuance";
+    const balance = () => post(client, `/api/deals/${matterId}/pay`, { paymentType: "final_balance" });
+    const instructions = await Promise.all((await Promise.all([balance(), balance()]))
+      .map(response => json(response, "issue final balance")));
+    assert.equal(instructions[0].reference, instructions[1].reference);
+    assert.deepEqual(instructions.map(row => row.existing).sort(), [false, true]);
+    const final = instructions[0];
+    assert.equal(cents(final.amount), cents(quote.invoice_balance));
+    assert.equal(final.currency, offer.currency);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    assert.equal((await matter("balance_payment_status")).balance_payment_status, "pending");
+    assert.equal((await admin.rpc("confirm_wise_payment_from_provider_notification", settlement)).error, null);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    assert.equal((await matter("balance_payment_status")).balance_payment_status, "pending");
+    assert.equal((await release()).status(), 409);
+
+    evidence.commercialStage = "final-balance-settlement";
+    const recover = (session, data) => post(session, "/api/admin/wise/reconciliation-exceptions", data);
+    const finalEvidence = {
+      matterId, paymentReference: final.reference, providerResourceId: randomUUID(),
+      currency: final.currency, grossAmount: final.amount, netAmount: (cents(final.amount) - 1) / 100,
+      feeAmount: 0.01, evidenceLocator: "acceptance:synthetic-final-balance",
+      settledAt: new Date().toISOString(),
+    };
+    assert.equal((await recover(operator, finalEvidence)).status(), 403);
+    assert.equal((await recover(founder, { ...finalEvidence, currency: "EUR" })).status(), 409);
+    assert.equal((await recover(founder, { ...finalEvidence, providerResourceId: settlement.p_provider_resource_id })).status(), 409);
+    const settled = await json(await recover(founder, finalEvidence), "settle final balance");
+    assert.equal(settled.canonicalConfirmation.existing, false);
+    const replay = await json(await recover(founder, finalEvidence), "replay final balance settlement");
+    assert.equal(replay.canonicalConfirmation.existing, true);
+    const wrongObligation = await admin.rpc("confirm_wise_payment_for_deal", {
+      p_deal_id: matterId, p_payment_reference: instruction.reference,
+      p_wise_transaction_reference: finalEvidence.providerResourceId,
+      p_amount: Number(instruction.amount), p_currency: offer.currency, p_actor: "isolated-acceptance",
+    });
+    assert.match(wrongObligation.error?.message ?? "", /provider_resource_invalidated_or_mismatched/);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    const clearance = await matter("status,balance_payment_status,balance_paid_at,balance_amount_received,is_paid_and_released");
+    assert.equal(clearance.status, "in_execution");
+    assert.equal(clearance.balance_payment_status, "paid");
+    assert.ok(clearance.balance_paid_at);
+    assert.equal(cents(clearance.balance_amount_received), cents(quote.invoice_balance));
+    const collections = await admin.from("wise_provider_settlement_evidence").select("gross_amount")
+      .eq("deal_id", matterId).not("confirmed_at", "is", null);
+    assert.equal(collections.error, null);
+    assert.equal(collections.data.length, 2);
+    assert.equal(collections.data.reduce((total, row) => total + cents(row.gross_amount), 0), cents(quote.final_total));
+    assert.equal((await balance()).status(), 409);
+    assert.equal((await release()).status(), 409);
+    assert.equal((await matter("is_paid_and_released")).is_paid_and_released, false);
+    evidence.commercialStage = "synthetic-final-balance-verified-release-still-gated";
+
+    const custodyPath = `/api/dashboard/custody/${matterId}`;
+    async function uploadVersion(stage, parent) {
+      const pdf = await PDFDocument.create();
+      pdf.addPage().drawText(`Synthetic ${stage} document for isolated acceptance`);
+      const bytes = Buffer.from(await pdf.save());
+      const id = randomUUID();
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      const uploaded = await json(await releaseFounder.post(origin + custodyPath, {
+        headers: { origin },
+        multipart: {
+          request_id: id, stage, ...(parent ? { parent_id: parent } : {}),
+          file: { name: `${stage}.pdf`, mimeType: "application/pdf", buffer: bytes },
+        },
+        maxRedirects: 0, timeout: 90000,
+      }), "record document version");
+      assert.equal(uploaded.version_id, id);
+      if (stage !== "intake_upload") {
+        await json(await post(releaseFounder, custodyPath, {
+          action: "approve", version_id: id, expected_sha256: hash, reason: "Synthetic exact-document review in the disposable acceptance suite",
+        }), "approve document version");
+      }
+      return id;
+    }
+    evidence.commercialStage = "document-custody";
+    const intakeVersion = await uploadVersion("intake_upload");
+    const executedVersion = await uploadVersion("executed", intakeVersion);
+    await uploadVersion("final_packet", executedVersion);
+    evidence.commercialStage = "authorized-release";
+    const released = await json(await release(), "release approved packet");
+    assert.ok(released.hash);
+    const releaseReplay = await json(await release(), "replay release");
+    assert.equal(releaseReplay.hash, released.hash);
+    const releases = await admin.from("custody_ledger").select("id", { count: "exact", head: true })
+      .eq("deal_id", matterId).eq("event", "DOC_RELEASE_CONFIRMED");
+    assert.equal(releases.error, null);
+    assert.equal(releases.count, 1);
+    assert.equal((await matter("is_paid_and_released")).is_paid_and_released, true);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    evidence.commercialStage = "synthetic-release-verified";
+
+    const transitionPath = `/api/admin/matters/${matterId}/status`;
+    const transition = status => post(releaseFounder, transitionPath, { status });
+    await json(await transition("in_transit"), "move released packet into transit");
+    assert.equal((await matter("status")).status, "in_transit");
+    const prematureDelivery = await transition("delivered");
+    assert.equal(prematureDelivery.ok(), false);
+    assert.equal((await matter("status")).status, "in_transit");
+
+    evidence.commercialStage = "synthetic-delivery";
+    const delivery = await admin.rpc("record_courier_delivery_transition", {
+      p_matter_id: matterId,
+      p_updates: { delivery_status: "delivered", delivery_timestamp: new Date().toISOString() },
+      p_event: "DOC_DELIVERED", p_status: "delivered",
+      p_notes: "Synthetic acceptance evidence; no carrier or customer delivery",
+      p_metadata: { live_delivery: false },
+    });
+    assert.equal(delivery.error, null);
+    assert.ok(delivery.data);
+    await json(await transition("delivered"), "apply recorded synthetic delivery");
+    await json(await transition("completed"), "close delivered Matter");
+    assert.equal((await matter("status")).status, "completed");
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    evidence.commercialStage = "synthetic-delivery-and-close-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }
