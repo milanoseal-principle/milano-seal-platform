@@ -121,15 +121,14 @@ try {
   const intake = await browser.newContext();
   let matterId;
   try {
-    const headers = { origin: appOrigin };
-    const token = await intake.request.get(appOrigin + "/api/intake/idempotency", { headers });
+    const token = await intake.request.get(appOrigin + "/api/intake/idempotency");
     assert.ok(token.ok(), "Intake token could not be created");
     const data = { name: "Acceptance Client", email: clientEmail, document_type: "affidavit", country: "Italy" };
-    const initial = await intake.request.post(appOrigin + "/api/intake", { headers, data, timeout: 90000 });
+    const initial = await intake.request.post(appOrigin + "/api/intake", { data, timeout: 90000 });
     assert.ok(initial.ok(), `Intake failed with status ${initial.status()}`);
     // Discard the first successful body and submit the same request with the same cookie.
     await initial.dispose();
-    const replay = await intake.request.post(appOrigin + "/api/intake", { headers, data, timeout: 90000 });
+    const replay = await intake.request.post(appOrigin + "/api/intake", { data, timeout: 90000 });
     assert.ok(replay.ok(), `Intake replay failed with status ${replay.status()}`);
     const receipt = await replay.json();
     const persisted = await admin.from("deals").select("id,deal_id,payment_confirmed,quote_review_required").eq("email", clientEmail).single();
