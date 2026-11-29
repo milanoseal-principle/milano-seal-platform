@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
 const workspaces = [
-  ["founder", "founder", "/dashboard/founder", "/dashboard/founder", "/portal/invoice"],
+  ["founder", "founder_admin", "/dashboard/founder", "/dashboard/founder", "/portal/invoice"],
   ["administrator", "admin", "/dashboard/admin", "/dashboard/admin", "/portal/invoice"],
   ["operator", "execution_coordinator", "/dashboard", "/dashboard", "/portal/invoice"],
   ["alliance-management", "admin", "/dashboard/admin", "/dashboard/alliance/accounts", "/portal/invoice"],
