@@ -16,6 +16,7 @@ test("portal distinguishes submitted payment, scheduling authority, and verified
   assert.match(invoice, /Check Wise settlement now/);
   assert.match(invoice, /method:\s*"PUT"/);
   assert.match(invoice, /Scheduling unlocks only after exact verified Wise settlement/i);
+  assert.match(invoice, /Your payment submission is recorded\.[^<]*Scheduling remains locked until Wise settlement is verified/i);
   assert.doesNotMatch(invoice, /submission authorizes scheduling/i);
   assert.match(invoice, /verified Wise settlement remains the authority for paid state/i);
   assert.doesNotMatch(invoice, /Wise payment processing/);
