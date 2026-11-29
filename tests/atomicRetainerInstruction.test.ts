@@ -257,7 +257,10 @@ test("the retainer endpoint refuses a replay that differs from its canonical ins
   assert.equal(instructionCalls, before);
 
   process.env.MS_LOCAL_APPROVED_CHECKOUT = "true";
-  for (const type of ["final_balance", "rush_upgrade", "translation_addon", "additional_apostille", "supplemental"]) {
+  const unauthorizedFinal = await pay("final_balance");
+  assert.equal(unauthorizedFinal.status, 403);
+  assert.deepEqual(await unauthorizedFinal.json(), { error: "FINAL_BALANCE_AUTHORIZATION_REQUIRED" });
+  for (const type of ["rush_upgrade", "translation_addon", "additional_apostille", "supplemental"]) {
     const unsupported = await pay(type);
     assert.equal(unsupported.status, 409);
     assert.deepEqual(await unsupported.json(), { error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" });
@@ -272,6 +275,7 @@ test("the retainer endpoint refuses a replay that differs from its canonical ins
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://checkout-fixture.supabase.co";
   process.env.MS_HOSTED_APPROVED_CHECKOUT = "true";
   assert.equal((await pay()).status, 409, "hosted opt-in leaves automatic quotes disabled");
+  assert.equal((await pay("final_balance")).status, 409, "hosted opt-in leaves automatic balances disabled");
   automatic = false;
   assert.equal((await pay()).status, 200, "hosted approved checkout uses the acceptance RPC");
   assert.equal(instructionCalls, before + 2);

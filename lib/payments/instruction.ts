@@ -80,11 +80,18 @@ export async function receivePaymentInstruction(
     );
   }
 
+  if (paymentType === "final_balance"
+    && ["partially_refunded", "refunded", "reversed"].includes(deal.balance_payment_status)) {
+    return NextResponse.json({ error: "FINAL_BALANCE_REPLACEMENT_REVIEW_REQUIRED" }, {
+      status: 409, headers: { "Cache-Control": "no-store" },
+    });
+  }
+
   // Policy-authorized quotes are an isolated checkout capability. Never let
   // an inactive feature flag or unsupported payment type fall through to the
   // legacy writer, which does not enforce the automatic approval receipt.
   if (deal.quote_approved_by === "automatic-quote-policy"
-    && (!localApprovedCheckoutEnabled() || paymentType !== "retainer")) {
+    && (!localApprovedCheckoutEnabled() || (paymentType !== "retainer" && paymentType !== "final_balance"))) {
     return NextResponse.json({ error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" }, {
       status: 409, headers: { "Cache-Control": "no-store" },
     });

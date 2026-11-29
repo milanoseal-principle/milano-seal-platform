@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { resolveServerRole } from "@/lib/auth/server-role";
 import { logActivity } from "@/lib/activity";
+import { loadMatterFinance } from "@/lib/financial/loadProjection";
 import { serializeDealMS } from "@/lib/milanoSerialize";
 import { MATTER_STATES } from "@/data/matter-state-machine";
 import { revalidatePath } from "next/cache";
@@ -20,6 +21,11 @@ const DEAL_API_ROLES = new Set([
   "client_support",
   "virtual_assistant",
 ]);
+
+const FINANCE_VIEW_ROLES = new Set([
+  "founder", "founder_admin", "admin", "admin_operator", "ops_manager", "finance", "finance_operator", "execution_coordinator",
+]);
+const PROVIDER_VIEW_ROLES = new Set(["founder", "founder_admin", "admin", "finance", "finance_operator"]);
 
 // Canonical Wise settlement is owned by the governed payment/reconciliation path.
 // The generic Matter detail endpoint must never create, downgrade, refund, dispute,
@@ -144,7 +150,12 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(serializeDealMS(deal));
+    const finance = FINANCE_VIEW_ROLES.has(access.role) ? await loadMatterFinance(supabase, deal) : null;
+    return NextResponse.json({
+      ...serializeDealMS(deal),
+      financialProjection: finance?.projection ?? null,
+      ...(finance && PROVIDER_VIEW_ROLES.has(access.role) ? { providerFinance: finance.provider } : {}),
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("API error:", error);
     return NextResponse.json(

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { approvedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import { getCurrentClientDeal } from "@/lib/portalAuth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { loadMatterFinance } from "@/lib/financial/loadProjection";
 import { buildClientInvoiceSnapshot } from "@/lib/portalInvoice";
 
 export const runtime = "nodejs";
@@ -43,6 +44,10 @@ const INVOICE_SELECT = [
   "payment_settlement_status",
   "currency",
   "payment_link",
+  "balance_payment_link",
+  "balance_payment_status",
+  "balance_paid_at",
+  "balance_amount_received",
   "payment_reference",
   "wise_reference",
   "matter_pricing_type",
@@ -78,13 +83,14 @@ export async function GET(req: NextRequest) {
   // Instant canonical pricing and approved operator quotes are both issued prices; a review-required
   // or unpriced Matter is pending, and a missing amount must never project as a $0.00 invoice.
   const approved = isPriceIssued(invoiceRow);
+  const finance = approved ? await loadMatterFinance(admin, invoiceRow) : null;
   return NextResponse.json({
     success: true,
     pricingStatus: approved ? "approved" : "pending_review",
     ...(approved && approvedCheckoutEnabled() ? {
       localQuoteCheckout: { quoteVersion: invoiceRow.quote_approved_at ?? null },
     } : {}),
-    invoice: approved ? buildClientInvoiceSnapshot(invoiceRow) : null,
+    invoice: approved ? { ...buildClientInvoiceSnapshot(invoiceRow), financialProjection: finance?.projection ?? null } : null,
     indicativeQuote: approved ? null : indicativeQuoteFromNotes(invoiceRow.internal_notes),
   }, { headers: { "Cache-Control": "private, no-store" } });
 }

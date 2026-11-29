@@ -1,5 +1,7 @@
 "use client";
 
+import { MatterFinanceSummary } from "@/components/financial/MatterFinanceSummary";
+import type { FinancialProjection } from "@/lib/financial/projection";
 import { IntakeIndicativeEstimate } from "@/components/pricing/IntakeIndicativeEstimate";
 import type { IntakeIndicativeQuote } from "@/lib/pricing/intakeIndicativeQuote";
 import { paymentObservationPresentation } from "@/lib/wise/attemptEvidence";
@@ -20,6 +22,7 @@ interface InvoiceLineItem {
 }
 
 interface InvoiceSnapshot {
+  financialProjection?: FinancialProjection | null;
   matterId: string;
   displayId: string;
   currency: string;
@@ -126,7 +129,7 @@ export default function ClientInvoicePage() {
     } catch (err) {
       if (activeMatterId.current === requestedMatterId) setInvoiceError(err instanceof Error ? err.message : "Invoice unavailable");
     } finally {
-      setLoadingInvoice(false);
+      if (activeMatterId.current === requestedMatterId) setLoadingInvoice(false);
     }
   };
 
@@ -348,8 +351,12 @@ export default function ClientInvoicePage() {
             )}
             <SummaryRow label="Final Matter total" value={money(invoice.finalTotal, currency)} accent="gold" strong />
             <SummaryRow label="50% retainer due now" value={money(invoice.retainer, currency)} />
-            <SummaryRow label="Remaining balance" value={money(invoice.balance, currency)} />
+            <SummaryRow label="Final-balance obligation" value={money(invoice.balance, currency)} />
           </div>
+
+          {invoice.financialProjection?.matterId === deal.id && (
+            <MatterFinanceSummary projection={invoice.financialProjection} />
+          )}
 
           {!paymentConfirmed && !paymentProcessing && (
             <div className="mt-5 rounded-lg border border-white/[0.075] bg-black/20 p-4">
@@ -382,7 +389,7 @@ export default function ClientInvoicePage() {
 
           <div className={`mt-5 rounded-lg border p-4 ${paymentConfirmed ? "border-emerald-400/25 bg-emerald-400/[0.05]" : paymentProcessing ? "border-amber-300/25 bg-amber-300/[0.04]" : "border-[#C6A55A]/25 bg-[#C6A55A]/[0.055]"}`}>
             <div className={`font-mono text-[8px] uppercase tracking-[0.17em] ${paymentConfirmed ? "text-emerald-300/75" : "text-[#C6A55A]/70"}`}>
-              {paymentConfirmed ? "Verified Wise payment" : paymentProcessing ? "Payment submitted" : "Amount due before scheduling"}
+              {paymentConfirmed ? "Verified Wise retainer" : paymentProcessing ? "Payment submitted" : "Amount due before scheduling"}
             </div>
             <div className="mt-1 font-serif text-3xl text-white">
               {paymentConfirmed ? money(currentPaymentFlow?.amountPaid || invoice.retainer, currency) : money(invoice.amountDueNow, currency)}

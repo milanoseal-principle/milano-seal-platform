@@ -1,5 +1,7 @@
 "use client";
 
+import { MatterFinanceSummary } from "@/components/financial/MatterFinanceSummary";
+import type { FinancialProjection } from "@/lib/financial/projection";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -14,6 +16,8 @@ interface InvoiceLineItem {
 }
 
 interface InvoiceSnapshot {
+  matterId: string;
+  financialProjection?: FinancialProjection | null;
   currency: string;
   lineItems: InvoiceLineItem[];
   originalTotal: number;
@@ -49,7 +53,7 @@ export function PortalOrderLedger() {
     return () => { alive = false; };
   }, [deal?.id, pathname, deal?.discount_amount, deal?.amount_due]);
 
-  if (pathname !== "/portal" || !deal || !invoice) return null;
+  if (pathname !== "/portal" || !deal || !invoice || invoice.matterId !== deal.id) return null;
 
   return (
     <section
@@ -94,12 +98,14 @@ export function PortalOrderLedger() {
             <div className="h-px bg-white/[0.07]" />
             <div className="flex justify-between gap-4 text-white/55"><span>Final Matter total</span><strong className="font-mono text-base font-medium text-[#C6A55A]">{money(invoice.finalTotal, invoice.currency)}</strong></div>
             <div className="flex justify-between gap-4 text-white/45"><span>50% retainer</span><strong className="font-mono font-medium text-white/75">{money(invoice.retainer, invoice.currency)}</strong></div>
-            <div className="flex justify-between gap-4 text-white/45"><span>Remaining balance</span><strong className="font-mono font-medium text-white/75">{money(invoice.balance, invoice.currency)}</strong></div>
+            <div className="flex justify-between gap-4 text-white/45"><span>Final-balance obligation</span><strong className="font-mono font-medium text-white/75">{money(invoice.balance, invoice.currency)}</strong></div>
           </div>
-          <div className="mt-5 rounded-md border border-[#C6A55A]/24 bg-[#C6A55A]/[0.055] px-4 py-4">
-            <div className="font-mono text-[8px] uppercase tracking-[0.16em] text-[#C6A55A]/65">{invoice.paymentConfirmed ? "Payment verified" : "Due before scheduling"}</div>
+          {invoice.financialProjection?.matterId === deal.id ? (
+            <MatterFinanceSummary projection={invoice.financialProjection} />
+          ) : <div className="mt-5 rounded-md border border-[#C6A55A]/24 bg-[#C6A55A]/[0.055] px-4 py-4">
+            <div className="font-mono text-[8px] uppercase tracking-[0.16em] text-[#C6A55A]/65">{invoice.paymentConfirmed ? "Retainer verified" : "Due before scheduling"}</div>
             <div className="mt-1 font-serif text-2xl text-white">{money(invoice.amountDueNow, invoice.currency)}</div>
-          </div>
+          </div>}
         </div>
       </div>
     </section>

@@ -1,5 +1,7 @@
 "use client";
 
+import { MatterFinanceSummary } from "@/components/financial/MatterFinanceSummary";
+import type { FinancialProjection } from "@/lib/financial/projection";
 import { useState, useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Link from "next/link";
@@ -73,6 +75,8 @@ interface DealMessage {
 }
 
 interface MilanoDeal {
+  financialProjection?: FinancialProjection | null;
+  providerFinance?: { providerFeeCents: number | null; providerNetPayoutCents: number | null };
   id: string;
   deal_id: string;
   client_name: string;
@@ -449,7 +453,7 @@ export default function DealDetail() {
     refresh();
   }
 
-  if (isLoading)
+  if (isLoading || (deal && deal.id !== dealId && deal.deal_id !== dealId))
     return (
       <div className="space-y-6">
         <Skeleton className="h-8 w-36 rounded-md" />
@@ -597,11 +601,11 @@ export default function DealDetail() {
   ];
 
   const isPaidAndCompleted =
-    stage === "completed" && deal.payment_status === "paid";
+    stage === "completed" && deal.is_paid_and_released === true && deal.financialProjection?.financiallyCleared === true;
   const isShippedOrCompleted =
     stage === "shipped" || stage === "completed";
   const isBalanceDue =
-    isShippedOrCompleted && deal.payment_status !== "paid";
+    isShippedOrCompleted && (deal.financialProjection ? deal.financialProjection.outstandingCents > 0 : deal.payment_status !== "paid");
   const showDocRelease =
     stage === "shipped" || stage === "apostille";
 
@@ -735,6 +739,10 @@ export default function DealDetail() {
           </div>
         </div>
       </div>
+
+      {deal.financialProjection?.matterId === deal.id && (deal.id === dealId || deal.deal_id === dealId) && (
+        <MatterFinanceSummary projection={deal.financialProjection} provider={deal.providerFinance} />
+      )}
 
       <RequestedVsConfirmedRoute notes={deal.notes} executionTruth={deal.execution_truth ?? null} witnesses={deal.witnesses} />
 

@@ -192,11 +192,17 @@ try {
       const response = await page.goto(appOrigin + target, { waitUntil: "domcontentloaded", timeout: 90000 });
       assert.equal(response?.status(), 200);
       assert.equal(new URL(page.url()).pathname, target);
+      if (label === "founder") {
+        await page.getByRole("heading", { name: "Founder Command Center", exact: true }).waitFor({ state: "visible" });
+      }
       result.passedAssertions++;
       stage = "workspace-refresh";
       const refreshed = await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
       assert.equal(refreshed?.status(), 200);
       assert.equal(new URL(page.url()).pathname, target);
+      if (label === "founder") {
+        await page.getByRole("heading", { name: "Founder Command Center", exact: true }).waitFor({ state: "visible" });
+      }
       result.passedAssertions++;
       stage = "cross-role-denial";
       const rejected = await context.request.get(appOrigin + denied, { maxRedirects: 0, timeout: 90000 });
