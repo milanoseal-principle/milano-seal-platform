@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { evaluateSchedulingGate } from "@/lib/scheduling/complimentarySchedulingGate";
 import { resolvePersistedAutomaticQuoteEligibility } from "@/lib/pricing/persistedAutomaticQuoteEligibility";
 
 const matter = "11111111-1111-4111-8111-111111111111";
@@ -21,7 +22,7 @@ test("policy approval derives evidence, persists one approval and fails closed o
     await db.exec(`
       create role anon; create role authenticated; create role service_role;
       create schema auth;
-      create table auth.users(id uuid, email_confirmed_at timestamptz, raw_app_meta_data jsonb, banned_until timestamptz);
+      create table auth.users(id uuid, email text, email_confirmed_at timestamptz, raw_app_meta_data jsonb, banned_until timestamptz);
       create table public.deals(
         id uuid primary key, status text, payment_status text, amount_paid numeric, payment_confirmed boolean,
         payment_observed_at timestamptz, payment_attempt_id uuid, quote_approved_at timestamptz, document_type text,
@@ -42,7 +43,7 @@ test("policy approval derives evidence, persists one approval and fails closed o
       );
     `);
     await db.exec(readFileSync("supabase/migrations/20261128152303_approved_automatic_quote_policy.sql", "utf8"));
-    await db.query("insert into auth.users values ($1,now(),$2,null),($3,now(),$4,null)", [
+    await db.query("insert into auth.users values ($1,null,now(),$2,null),($3,null,now(),$4,null)", [
       founder, JSON.stringify({ role: "founder" }), reviewer, JSON.stringify({ role: "admin" }),
     ]);
     await db.query(`insert into public.deals(id,status,payment_status,amount_paid,payment_confirmed,document_type,
@@ -84,10 +85,34 @@ test("policy approval derives evidence, persists one approval and fails closed o
         add column total_price numeric, add column invoice_subtotal numeric, add column invoice_retainer numeric,
         add column invoice_balance numeric, add column amount_due numeric, add column currency text,
         add column quote_breakdown jsonb, add column quote_review_required boolean,
-        add column quote_review_reasons jsonb, add column quote_approved_by text;
-      create table public.policy_versions(id uuid);
-      create table public.payments(id uuid, matter_id uuid);
+        add column quote_review_reasons jsonb, add column quote_approved_by text,
+        add column deal_id text, add column email text, add column client_name text,
+        add column payment_disposition text, add column wise_transaction_reference text,
+        add column wise_reference text, add column payment_link text;
+      create table public.policy_versions(
+        id uuid default gen_random_uuid(), policy_type text, status text, effective_at timestamptz,
+        version text, content_sha256 text, content_reference text
+      );
+      create table public.payments(
+        id uuid primary key default gen_random_uuid(), matter_id uuid, wise_payment_url text,
+        wise_reference text, payment_type text, payment_amount numeric, payment_currency text,
+        payment_description text, payment_status text, payer_name text, payer_email text,
+        payment_confirmed boolean default false
+      );
+      insert into public.policy_versions(policy_type,status,effective_at,version,content_sha256,content_reference)
+      values ('TERMS_OF_SERVICE','active','2020-01-01','fixture-v1',repeat('a',64),'/terms');
+      insert into auth.users values ('55555555-5555-4555-8555-555555555555',
+        'checkout-owner@example.invalid',now(),'{"role":"client"}',null);
+      update public.deals set deal_id='MS-FIXTURE', email='checkout-owner@example.invalid',
+        payment_disposition='standard_payment';
     `);
+    for (const migration of [
+      "20261128045056_atomic_approved_retainer_instruction",
+      "20261128144713_durable_client_quote_acceptance",
+      "20261128151331_quote_acceptance_terms_supersession",
+    ]) {
+      await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, "utf8"));
+    }
     await db.exec(readFileSync("supabase/migrations/20261128153224_persist_policy_authorized_quote.sql", "utf8"));
     const persisted = await load();
     assert.ok(persisted);
@@ -111,6 +136,52 @@ test("policy approval derives evidence, persists one approval and fails closed o
     const issued = (await issue()).rows[0].result;
     assert.equal(issued.replayed, false);
     assert.deepEqual((await issue()).rows[0].result.quote_id, issued.quote_id);
+    const owner = "55555555-5555-4555-8555-555555555555";
+    const readOffer = (actor: string) => db.query<{ offer: Record<string, unknown> }>(
+      "select public.read_client_quote_offer($1,$2) offer", [matter, actor],
+    );
+    await db.exec("savepoint before_client_offer");
+    await assert.rejects(() => readOffer(reviewer), /CLIENT_MATTER_REQUIRED/);
+    await db.exec("rollback to before_client_offer");
+    const offer = (await readOffer(owner)).rows[0].offer;
+    assert.equal(offer.quote_id, issued.quote_id);
+    assert.equal(offer.total_cents, 1375);
+    assert.equal(offer.retainer_cents, 688);
+    assert.equal(offer.final_balance_cents, 687);
+    const accept = (presentedOffer = offer) => db.query("select public.accept_client_quote_offer($1,$2,$3)", [
+      matter, owner, JSON.stringify(presentedOffer),
+    ]);
+    await db.exec("savepoint before_offer_acceptance");
+    for (const alteredOffer of [{ ...offer, total_cents: 1374 }, { ...offer, currency: "EUR" }]) {
+      await assert.rejects(() => accept(alteredOffer), /CLIENT_QUOTE_CHANGED/);
+      await db.exec("rollback to before_offer_acceptance");
+    }
+    const issueRetainer = () => db.query(
+      "select amount::numeric(12,2), existing from public.issue_accepted_retainer_instruction($1,$2,$3,$4,$5,$6)",
+      [matter, offer.quote_version, 6.88, "MS-FIXTURE-R",
+        "https://wise.com/pay/business/fixture?ref=MS-FIXTURE-R&amount=6.88&currency=USD", "Synthetic retainer"],
+    );
+    await assert.rejects(issueRetainer, /CLIENT_QUOTE_ACCEPTANCE_REQUIRED/);
+    await db.exec("rollback to before_offer_acceptance");
+    const receipt = (await accept()).rows;
+    assert.deepEqual((await accept()).rows, receipt);
+    assert.deepEqual((await issueRetainer()).rows, [{ amount: "6.88", existing: false }]);
+    assert.deepEqual((await issueRetainer()).rows, [{ amount: "6.88", existing: true }]);
+    await db.exec("reset role");
+    assert.deepEqual((await db.query(
+      "select matter_id,payment_amount::numeric(12,2),payment_confirmed from public.payments",
+    )).rows, [{ matter_id: matter, payment_amount: "6.88", payment_confirmed: false }]);
+    const { rows: [checkoutMatter] } = await db.query<{
+      id: string; payment_status: string; payment_confirmed: boolean;
+    }>("select id, payment_status, payment_confirmed from public.deals");
+    assert.deepEqual(checkoutMatter, { id: matter, payment_status: "unpaid", payment_confirmed: false });
+    const scheduling = evaluateSchedulingGate({ matter: checkoutMatter });
+    assert.equal(scheduling.schedulingEligible, false);
+    assert.equal(scheduling.paymentRequirementSatisfied, false);
+    assert.equal((await db.query(
+      "select id from public.matter_evidence_ledger where matter_id = $1 and event_type = 'canonical_quote_accepted'",
+      [matter],
+    )).rows.length, 1);
     await db.exec("rollback");
     assert.equal((await db.query<{ status: string }>("select status from public.deals")).rows[0].status, "under_review");
 
