@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+
+const surface = "client_quote_acceptance";
+const cents = value => Math.round(Number(value) * 100);
+
+export async function exerciseCommercialCheckout({ browser, origin, admin, matterId, credentials, evidence, namespace }) {
+  const contexts = [];
+  async function json(response, action) {
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok()) {
+      const reasons = [body.code, body.error, ...(body.review_reasons ?? []), ...(body.remaining ?? [])]
+        .filter(value => typeof value === "string" && /^[A-Z_]{3,100}$/.test(value));
+      evidence.commercialFailure = { action, status: response.status(), reasons };
+      throw Error(action);
+    }
+    return body;
+  }
+
+  const post = (session, path, data) => session.post(origin + path, {
+    headers: { origin }, data, timeout: 90000,
+  });
+  async function login(label) {
+    const context = await browser.newContext();
+    contexts.push(context);
+    assert.equal((await json(await post(context.request, "/api/auth/login", credentials.get(label)), "sign-in")).ok, true);
+    return context.request;
+  }
+  async function matter(columns) {
+    const { data, error } = await admin.from("deals").select(columns).eq("id", matterId).single();
+    assert.equal(error, null);
+    return data;
+  }
+
+  try {
+    const founder = await login("founder");
+    const reviewer = await login("administrator");
+    const operator = await login("operator");
+    const client = await login("client");
+
+    evidence.commercialStage = "terms";
+    const { data: bucket, error: bucketError } = await admin.storage.getBucket("documents");
+    if (!bucket) {
+      assert.equal(Number(bucketError?.statusCode ?? bucketError?.status), 404);
+      assert.equal((await admin.storage.createBucket("documents", { public: false })).error, null);
+    } else {
+      assert.equal(bucket.public, false);
+    }
+    const draft = await json(await post(founder, "/api/dashboard/policies", {
+      action: "create_draft", policy_type: "TERMS_OF_SERVICE", version: `synthetic-${namespace.slice(0, 8)}`,
+      content: "Synthetic terms for disposable checkout acceptance.",
+      effective_at: new Date(Date.now() - 60_000).toISOString(), required_surfaces: [surface],
+    }), "create terms");
+    await json(await post(founder, "/api/dashboard/policies", { action: "activate", id: draft.id }), "activate terms");
+    const policy = await admin.from("policy_versions").select("status,content_sha256").eq("id", draft.id).single();
+    assert.equal(policy.error, null);
+    assert.equal(policy.data.status, "active");
+    assert.equal(policy.data.content_sha256, draft.content_sha256);
+
+    evidence.commercialStage = "execution-review";
+    const facts = {
+      document_type: "affidavit", destination_country: "United States", origin_state: "Florida",
+      document_count: 1, signer_count: 1,
+    };
+    const body = {
+      execution_truth: {
+        notarization_requirement: "required", authentication_requirement: "not_required", execution_method: "in_person",
+        notarial_act: "jurat", signer_location: "Largo, Florida", execution_location: "Largo, Florida",
+      },
+      review: {
+        ...facts, witness_count: 0, document_reviewed: true, signer_reviewed: true, witness_reviewed: true,
+        eligibility_reviewed: true, reason: "Synthetic domestic document and signer review",
+      },
+    };
+    const reviewPath = `/api/dashboard/matters/${matterId}/execution-review`;
+    assert.equal((await post(client, reviewPath, body)).status(), 403);
+    const review = await json(await post(reviewer, reviewPath, body), "execution review");
+    assert.ok(review.evidence_id);
+    const { execution_truth } = await matter("execution_truth");
+    assert.ok(execution_truth.review_confirmed_by);
+
+    evidence.commercialStage = "quote";
+    await json(await post(operator, `/api/deals/${matterId}/quote`, { ...facts, execution_truth }), "canonical quote");
+    const quote = await matter("quote_approved_at,final_total,invoice_retainer,invoice_balance,payment_confirmed");
+    assert.ok(quote.quote_approved_at);
+    assert.ok(cents(quote.final_total) > 0);
+    assert.equal(cents(quote.invoice_retainer) + cents(quote.invoice_balance), cents(quote.final_total));
+    assert.equal(quote.payment_confirmed, false);
+
+    evidence.commercialStage = "acceptance";
+    const offerPath = `/api/portal/me/policy-acceptance?surface=${surface}&deal_id=${matterId}`;
+    const offer = (await json(await client.get(origin + offerPath), "read client quote")).data;
+    assert.equal(offer.terms_id, draft.id);
+    assert.equal(offer.terms_sha256, draft.content_sha256);
+    const accept = () => post(client, "/api/portal/me/policy-acceptance", { surface, deal_id: matterId, offer });
+    const firstAcceptance = await accept();
+    assert.equal(firstAcceptance.status(), 200);
+    await firstAcceptance.dispose();
+    const replayed = await json(await accept(), "replay acceptance");
+    const recovered = await json(await client.get(origin + offerPath), "recover acceptance");
+    assert.equal(recovered.receipt.acceptance_id, replayed.data.acceptance_id);
+    const receipts = await admin.from("matter_evidence_ledger").select("id", { count: "exact", head: true })
+      .eq("matter_id", matterId).eq("event_type", "canonical_quote_accepted");
+    assert.equal(receipts.error, null);
+    assert.equal(receipts.count, 1);
+
+    evidence.commercialStage = "retainer";
+    const invoice = await json(await client.get(origin + `/api/portal/me/invoice?deal_id=${matterId}`), "read approved invoice");
+    assert.equal(invoice.pricingStatus, "approved");
+    const pay = () => post(client, `/api/deals/${matterId}/pay`, { paymentType: "retainer", quoteVersion: quote.quote_approved_at });
+    const firstInstruction = await pay();
+    assert.equal(firstInstruction.status(), 200);
+    await firstInstruction.dispose();
+    const instruction = await json(await pay(), "replay retainer");
+    assert.equal(cents(instruction.amount), cents(quote.invoice_retainer));
+    assert.equal(instruction.existing, true);
+    const obligations = await admin.from("payments").select("wise_reference,payment_amount").eq("matter_id", matterId).eq("payment_type", "retainer");
+    assert.equal(obligations.error, null);
+    assert.deepEqual(obligations.data.map(row => [row.wise_reference, cents(row.payment_amount)]), [[instruction.reference, cents(quote.invoice_retainer)]]);
+    assert.equal((await matter("payment_confirmed")).payment_confirmed, false);
+    evidence.commercialStage = "retainer-replay-verified";
+  } finally {
+    await Promise.allSettled(contexts.map(context => context.close()));
+  }
+}

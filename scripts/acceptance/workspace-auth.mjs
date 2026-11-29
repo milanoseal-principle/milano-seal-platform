@@ -4,6 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
+import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -26,7 +27,7 @@ assert.match(project, /^(?:acceptance|milano-acceptance-[a-z0-9-]+)$/);
 const dbOrigin = new URL(process.env.API_URL);
 assert.match(dbOrigin.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
 assert.equal(dbOrigin.href, dbOrigin.origin + "/");
-const appOrigin = "http://127.0.0.1:3187";
+const appOrigin = "http://localhost:3187";
 const dockerInspect = name => JSON.parse(execFileSync("docker", ["inspect", name], { encoding: "utf8" }))[0];
 const database = dockerInspect(`supabase_db_${project}`);
 const gateway = dockerInspect(`supabase_kong_${project}`);
@@ -56,6 +57,7 @@ const proofFile = process.env.MILANO_ACCEPTANCE_RESULT ?? "/tmp/milano-workspace
 const namespace = randomUUID();
 const clientEmail = `client.${namespace}@example.invalid`;
 const users = [];
+const credentials = new Map();
 let browser;
 let server;
 let bucket;
@@ -123,7 +125,7 @@ try {
   try {
     const token = await intake.request.get(appOrigin + "/api/intake/idempotency");
     assert.ok(token.ok(), "Intake token could not be created");
-    const data = { name: "Acceptance Client", email: clientEmail, document_type: "affidavit", country: "Italy" };
+    const data = { name: "Acceptance Client", email: clientEmail, document_type: "affidavit", country: "United States" };
     const initial = await intake.request.post(appOrigin + "/api/intake", { data, timeout: 90000 });
     assert.ok(initial.ok(), `Intake failed with status ${initial.status()}`);
     // Discard the first successful body and submit the same request with the same cookie.
@@ -154,6 +156,7 @@ try {
     });
     assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
     users.push(created.data.user.id);
+    if (["founder", "administrator", "operator", "client"].includes(label)) credentials.set(label, { email, password });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
@@ -223,6 +226,8 @@ try {
       await context.close();
     }
   }
+  stage = "commercial-checkout";
+  await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace });
   evidence.result = "PASS";
 } catch (error) {
   evidence.result = "FAIL";
