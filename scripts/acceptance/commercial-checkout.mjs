@@ -267,6 +267,30 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal((await matter("is_paid_and_released")).is_paid_and_released, true);
     assert.deepEqual(await matter(retainerColumns), originalRetainer);
     evidence.commercialStage = "synthetic-release-verified";
+
+    const transitionPath = `/api/admin/matters/${matterId}/status`;
+    const transition = status => post(releaseFounder, transitionPath, { status });
+    await json(await transition("in_transit"), "move released packet into transit");
+    assert.equal((await matter("status")).status, "in_transit");
+    const prematureDelivery = await transition("delivered");
+    assert.equal(prematureDelivery.ok(), false);
+    assert.equal((await matter("status")).status, "in_transit");
+
+    evidence.commercialStage = "synthetic-delivery";
+    const delivery = await admin.rpc("record_courier_delivery_transition", {
+      p_matter_id: matterId,
+      p_updates: { delivery_status: "delivered", delivery_timestamp: new Date().toISOString() },
+      p_event: "DOC_DELIVERED", p_status: "delivered",
+      p_notes: "Synthetic acceptance evidence; no carrier or customer delivery",
+      p_metadata: { live_delivery: false },
+    });
+    assert.equal(delivery.error, null);
+    assert.ok(delivery.data);
+    await json(await transition("delivered"), "apply recorded synthetic delivery");
+    await json(await transition("completed"), "close delivered Matter");
+    assert.equal((await matter("status")).status, "completed");
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    evidence.commercialStage = "synthetic-delivery-and-close-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }
