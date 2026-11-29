@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       rehearse_checkout:
-        description: "Rehearse the ten pinned checkout and fulfillment migrations on archive 20261129T000602Z only"
+        description: "Rehearse the eleven pinned checkout and fulfillment migrations on archive 20261129T000602Z only"
         type: boolean
         required: false
         default: false
@@ -247,6 +247,7 @@ jobs:
           81b83354fd6530582f01be2957468dbd43ae6b423c849c1b936b12e5c2512a4e  20261129160000_atomic_final_balance_authority.sql
           4cfc7622b63634de84c5c8c55b364b1a393c4e6a93f7fcf7d630a726dfdac6e3  20261129161000_courier_custody_hash_compatibility.sql
           4bc43027a7bd6a12eaeef6d82d94d8016f788a7d0ad5eabe6988f10e24254667  20261129215005_wise_final_balance_invalidation.sql
+          ee5abc8bb93729bb1f066c9e018601f4656bf27ef66badce4db5a7fbdade94cf  20261129224146_accepted_automatic_policy_final_balance.sql
           HASHES
           sha256sum --strict -c "$DRILL/checkout.sha256"
           # Use the existing disposable PostgreSQL client, not the hosted connector.
@@ -320,12 +321,12 @@ jobs:
             END LOOP;
           END $check$;
           SQL
-          # The ten migrations are schema-only; existing data counts must stay identical.
+          # The eleven migrations are schema-only; existing data counts must stay identical.
           # Match the original count query's tab-separated output.
           docker run --rm --network host -v "$DRILL:/work" -e DB_URL="$RESTORE_DB_URL" postgres:17 sh -ec 'psql "$DB_URL" -X -v ON_ERROR_STOP=1 -At -F "$(printf "\t")" -f /work/count.sql' > "$DRILL/checkout-counts.tsv" 2> "$DRILL/checkout-counts.err"
           cd "$GITHUB_WORKSPACE"
           python3 scripts/backups/restore_drill.py compare "$DRILL/expected.json" "$DRILL/checkout-counts.tsv" "$DRILL/checkout-fidelity.json"
-          printf '## Checkout migration rehearsal\n\n- Archive: %s\n- Ciphertext SHA-256: %s\n- Source commit: %s\n- Ten pinned migrations: PASS\n- Selected RPC grants: PASS\n- Restored row counts: PASS\n- Production contacted: no\n' "$STAMP" "$ARCHIVE_SHA256" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Checkout migration rehearsal\n\n- Archive: %s\n- Ciphertext SHA-256: %s\n- Source commit: %s\n- Eleven pinned migrations: PASS\n- Selected RPC grants: PASS\n- Restored row counts: PASS\n- Production contacted: no\n' "$STAMP" "$ARCHIVE_SHA256" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "CHECKOUT_MIGRATION_REHEARSAL: PASS"
       - name: Record recovery evidence
         shell: bash

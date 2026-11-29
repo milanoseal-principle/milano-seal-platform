@@ -32,7 +32,7 @@ test("policy approval derives evidence, persists one approval and fails closed o
       );
       create table public.matter_evidence_ledger(
         id uuid default gen_random_uuid(), matter_id uuid, event_type text, domain text, actor_type text, actor_id uuid,
-        occurred_at timestamptz, source text, source_reference text, provider_event_id text, reason text,
+        occurred_at timestamptz default now(), source text, source_reference text, provider_event_id text, reason text,
         new_value jsonb, metadata jsonb
       );
       create unique index fixture_operation on public.matter_evidence_ledger(provider_event_id) where provider_event_id is not null;
@@ -182,6 +182,55 @@ test("policy approval derives evidence, persists one approval and fails closed o
       "select id from public.matter_evidence_ledger where matter_id = $1 and event_type = 'canonical_quote_accepted'",
       [matter],
     )).rows.length, 1);
+    // The same accepted quote and original retainer remain authoritative after
+    // policy expiry or a later revocation. Simulate only the settled projection.
+    await db.exec(`
+      alter table public.deals add column payment_confirmed_at timestamptz,
+        add column payment_settlement_status text, add column executed_at timestamptz,
+        add column balance_paid_at timestamptz, add column balance_payment_status text,
+        add column balance_amount_received numeric, add column balance_payment_link text;
+      create table public.wise_reconciliation_exceptions(deal_id uuid, status text, reason text);
+      alter table public.payments add column created_at timestamptz;
+      update public.payments set created_at=clock_timestamp();
+      update public.deals set status='in_execution', payment_status='paid', payment_confirmed=true,
+        payment_confirmed_at=clock_timestamp(), payment_settlement_status='cleared', executed_at=clock_timestamp(),
+        amount_paid=6.88, payment_attempt_id=gen_random_uuid(), wise_transaction_reference='fixture-resource';
+      insert into public.matter_evidence_ledger(matter_id,event_type,source,source_reference,metadata)
+        select id,'WISE_ATTEMPT_SETTLEMENT_CONFIRMED','wise-attempt-authority','fixture-resource',
+          jsonb_build_object('amount',6.88,'currency','USD','reference',wise_reference) from public.deals;
+    `);
+    const originalFinalAuthority = readFileSync("supabase/migrations/20261129160000_atomic_final_balance_authority.sql", "utf8");
+    await db.exec(originalFinalAuthority.slice(
+      originalFinalAuthority.indexOf("create function public.accepted_final_balance_due"),
+      originalFinalAuthority.indexOf("create function public.confirm_wise_final_balance_from_provider_notification"),
+    ));
+    await db.exec(readFileSync("supabase/migrations/20261129224146_accepted_automatic_policy_final_balance.sql", "utf8")
+      .replace(/^begin;|commit;\s*$/g, ""));
+    const due = () => db.query("select public.accepted_final_balance_due(d)::numeric(12,2) due from public.deals d");
+    assert.deepEqual((await due()).rows, [{ due: "6.87" }]);
+    await db.exec("savepoint final_balance_instruction");
+    const issueBalance = (amount = 6.87) => db.query(
+      "select amount::numeric(12,2),existing from public.issue_final_balance_instruction($1,$2,$3,'USD',$4,$5,$6)",
+      [matter, owner, amount, "MS-FIXTURE-F", "https://wise.com/pay/fixture", "Synthetic balance"],
+    );
+    await assert.rejects(() => issueBalance(6.88), /FINAL_BALANCE_REVIEW_REQUIRED/);
+    await db.exec("rollback to final_balance_instruction");
+    assert.deepEqual((await issueBalance()).rows, [{ amount: "6.87", existing: false }]);
+    assert.deepEqual((await issueBalance()).rows, [{ amount: "6.87", existing: true }]);
+    assert.deepEqual((await db.query("select wise_reference,payment_status from public.deals")).rows,
+      [{ wise_reference: "MS-FIXTURE-R", payment_status: "paid" }]);
+    await db.exec("rollback to final_balance_instruction");
+    await db.exec("savepoint final_balance_evidence");
+    await db.exec(`update public.matter_evidence_ledger set new_value=new_value || '{"totalCents": 1376}' where event_type='automatic_quote_amounts_attested';`);
+    await assert.rejects(due, /FINAL_BALANCE_REVIEW_REQUIRED/);
+    await db.exec("rollback to final_balance_evidence");
+    await db.query(`insert into public.matter_evidence_ledger(matter_id,event_type,source,provider_event_id,occurred_at)
+      values($1,'automatic_quote_policy_revoked','automatic_quote_policy',$2,clock_timestamp())`,
+      [matter, "automatic-quote-policy-revoked:" + id]);
+    assert.deepEqual((await due()).rows, [{ due: "6.87" }]);
+    await db.exec("update public.matter_evidence_ledger set occurred_at='2020-01-01' where event_type='automatic_quote_policy_revoked'");
+    await assert.rejects(due, /FINAL_BALANCE_REVIEW_REQUIRED/);
+    await db.exec("rollback to final_balance_evidence");
     await db.exec("rollback");
     assert.equal((await db.query<{ status: string }>("select status from public.deals")).rows[0].status, "under_review");
 

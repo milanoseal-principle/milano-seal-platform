@@ -359,6 +359,9 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
       .eq("provider_resource_id", finalEvidence.providerResourceId).single();
     assert.equal(preserved.error, null);
     assert.equal(cents(preserved.data.gross_amount), cents(final.amount));
+    const replacement = await balance();
+    assert.equal(replacement.status(), 409);
+    assert.equal((await replacement.json()).error, "FINAL_BALANCE_REPLACEMENT_REVIEW_REQUIRED");
     evidence.commercialStage = "synthetic-final-balance-invalidation-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
