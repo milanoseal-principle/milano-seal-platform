@@ -167,6 +167,58 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(executing.deal_status, "in_execution");
     assert.ok(Number.isFinite(Date.parse(executing.executed_at)));
     evidence.commercialStage = "synthetic-execution-start-verified";
+
+    const retainerColumns = "payment_status,payment_confirmed,payment_confirmed_at,payment_settlement_status,amount_paid,amount_due,wise_reference,wise_transaction_reference";
+    const originalRetainer = await matter(retainerColumns);
+    const release = () => post(founder, `/api/deals/${matterId}/release`, {});
+    assert.equal((await release()).status(), 409);
+
+    evidence.commercialStage = "final-balance-issuance";
+    const balance = () => post(client, `/api/deals/${matterId}/pay`, { paymentType: "final_balance" });
+    const instructions = await Promise.all((await Promise.all([balance(), balance()]))
+      .map(response => json(response, "issue final balance")));
+    assert.equal(instructions[0].reference, instructions[1].reference);
+    assert.deepEqual(instructions.map(row => row.existing).sort(), [false, true]);
+    const final = instructions[0];
+    assert.equal(cents(final.amount), cents(quote.invoice_balance));
+    assert.equal(final.currency, offer.currency);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    assert.equal((await matter("balance_payment_status")).balance_payment_status, "pending");
+    assert.equal((await admin.rpc("confirm_wise_payment_from_provider_notification", settlement)).error, null);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    assert.equal((await matter("balance_payment_status")).balance_payment_status, "pending");
+    assert.equal((await release()).status(), 409);
+
+    evidence.commercialStage = "final-balance-settlement";
+    const recover = (session, data) => post(session, "/api/admin/wise/reconciliation-exceptions", data);
+    const finalEvidence = {
+      matterId, paymentReference: final.reference, providerResourceId: randomUUID(),
+      currency: final.currency, grossAmount: final.amount, netAmount: (cents(final.amount) - 1) / 100,
+      feeAmount: 0.01, evidenceLocator: "acceptance:synthetic-final-balance",
+      settledAt: new Date().toISOString(),
+    };
+    assert.equal((await recover(operator, finalEvidence)).status(), 403);
+    assert.equal((await recover(founder, { ...finalEvidence, currency: "EUR" })).status(), 409);
+    assert.equal((await recover(founder, { ...finalEvidence, providerResourceId: settlement.p_provider_resource_id })).status(), 409);
+    const settled = await json(await recover(founder, finalEvidence), "settle final balance");
+    assert.equal(settled.canonicalConfirmation.existing, false);
+    const replay = await json(await recover(founder, finalEvidence), "replay final balance settlement");
+    assert.equal(replay.canonicalConfirmation.existing, true);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    const clearance = await matter("status,balance_payment_status,balance_paid_at,balance_amount_received,is_paid_and_released");
+    assert.equal(clearance.status, "in_execution");
+    assert.equal(clearance.balance_payment_status, "paid");
+    assert.ok(clearance.balance_paid_at);
+    assert.equal(cents(clearance.balance_amount_received), cents(quote.invoice_balance));
+    const collections = await admin.from("wise_provider_settlement_evidence").select("gross_amount")
+      .eq("deal_id", matterId).not("confirmed_at", "is", null);
+    assert.equal(collections.error, null);
+    assert.equal(collections.data.length, 2);
+    assert.equal(collections.data.reduce((total, row) => total + cents(row.gross_amount), 0), cents(quote.final_total));
+    assert.equal((await balance()).status(), 409);
+    assert.equal((await release()).status(), 409);
+    assert.equal((await matter("is_paid_and_released")).is_paid_and_released, false);
+    evidence.commercialStage = "synthetic-final-balance-verified-release-still-gated";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }

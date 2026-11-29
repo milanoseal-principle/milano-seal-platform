@@ -88,6 +88,40 @@ export async function receivePaymentInstruction(
     });
   }
 
+  if (paymentType === "final_balance") {
+    // The stored invoice amount is only a proposal to the locked authority.
+    // Full settlement, acceptance, and replay are checked inside the RPC.
+    const amount = Number(deal.invoice_balance);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return NextResponse.json({ error: "FINAL_BALANCE_REVIEW_REQUIRED" }, { status: 409 });
+    }
+    const currency = String(deal.currency ?? "");
+    let session;
+    try {
+      session = await generateWisePaymentSession({
+        matterId: deal.id, matterReference: deal.deal_id, paymentType, amount, currency,
+      });
+    } catch {
+      return NextResponse.json({ error: "WISE_INSTRUCTION_UNAVAILABLE" }, { status: 503 });
+    }
+    const { data, error } = await supabase.rpc("issue_final_balance_instruction", {
+      p_matter_id: deal.id, p_amount: amount, p_currency: currency,
+      p_reference: session.reference, p_url: session.paymentUrl, p_description: session.description,
+    }).single<{
+      payment_url: string; reference: string; amount: number; currency: string;
+      description: string; payment_status: string; existing: boolean;
+    }>();
+    if (error || !data) {
+      const review = error?.code === "22023" || error?.code === "P0002";
+      return NextResponse.json({ error: review ? "FINAL_BALANCE_REVIEW_REQUIRED" : "WISE_INSTRUCTION_UNAVAILABLE" },
+        { status: review ? 409 : 503, headers: { "Cache-Control": "no-store" } });
+    }
+    return NextResponse.json({
+      paymentUrl: data.payment_url, reference: data.reference, amount: Number(data.amount),
+      currency: data.currency, description: data.description, status: data.payment_status, existing: data.existing,
+    }, { headers: { "Cache-Control": "no-store" } });
+  }
+
   const amount = calculatePaymentAmount(deal, paymentType);
   if (!Number.isFinite(amount) || amount <= 0) {
     return NextResponse.json(
