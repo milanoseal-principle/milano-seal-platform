@@ -131,11 +131,12 @@ try {
     const replay = await intake.request.post(appOrigin + "/api/intake", { data, timeout: 90000 });
     assert.ok(replay.ok(), `Intake replay failed with status ${replay.status()}`);
     const receipt = await replay.json();
-    const persisted = await admin.from("deals").select("id,deal_id,payment_confirmed,quote_review_required").eq("email", clientEmail).single();
+    const persisted = await admin.from("deals").select("id,deal_id,payment_confirmed,quote_approved_at").eq("email", clientEmail).single();
     assert.equal(persisted.error, null, "Replay must produce one durable Matter");
     assert.equal(persisted.data.deal_id, receipt.deal_id);
     assert.equal(persisted.data.payment_confirmed, false);
-    assert.equal(persisted.data.quote_review_required, true);
+    assert.equal(persisted.data.quote_approved_at, null);
+    assert.equal(receipt.quote_state, "review_required");
     matterId = persisted.data.id;
     evidence.intakeReplayPersistedOnce = true;
   } finally {
