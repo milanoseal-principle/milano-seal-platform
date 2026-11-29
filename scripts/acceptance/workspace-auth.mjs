@@ -1,0 +1,206 @@
+// Local authenticated workspace acceptance. Start a disposable Supabase CLI project first.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { chromium } from "playwright";
+import { createClient } from "@supabase/supabase-js";
+
+const workspaces = [
+  ["founder", "founder", "/dashboard/founder", "/dashboard/founder", "/portal/invoice"],
+  ["administrator", "admin", "/dashboard/admin", "/dashboard/admin", "/portal/invoice"],
+  ["operator", "operator", "/dashboard", "/dashboard", "/portal/invoice"],
+  ["alliance-management", "admin", "/dashboard/admin", "/dashboard/alliance/accounts", "/portal/invoice"],
+  ["alliance-partner", "alliance_partner", "/alliance/dashboard", "/alliance/dashboard", "/dashboard/admin"],
+  ["va-management", "va_manager", "/va/dashboard", "/va/dashboard", "/dashboard/admin"],
+  ["virtual-assistant", "virtual_assistant", "/va/dashboard", "/va/dashboard", "/dashboard/admin"],
+  ["professional", "professional", "/professional/matters", "/professional/matters", "/dashboard/admin"],
+  ["client", "client", "/portal", "/portal", "/dashboard/admin"],
+];
+
+// Only the pinned disposable Docker project can receive fixture writes.
+const project = process.env.MILANO_ACCEPTANCE_PROJECT_ID ?? "";
+assert.equal(process.env.MILANO_ACCEPTANCE_MODE, "local");
+assert.match(project, /^(?:acceptance|milano-acceptance-[a-z0-9-]+)$/);
+const dbOrigin = new URL(process.env.API_URL);
+assert.match(dbOrigin.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+assert.equal(dbOrigin.href, dbOrigin.origin + "/");
+const appOrigin = "http://127.0.0.1:3187";
+const dockerInspect = name => JSON.parse(execFileSync("docker", ["inspect", name], { encoding: "utf8" }))[0];
+const database = dockerInspect(`supabase_db_${project}`);
+const gateway = dockerInspect(`supabase_kong_${project}`);
+assert.ok(database.State.Running && gateway.State.Running);
+assert.ok(Object.values(gateway.NetworkSettings.Ports).flat().some(binding => binding?.HostPort === dbOrigin.port));
+assert.ok(Object.keys(database.NetworkSettings.Networks).some(network =>
+  network === `supabase_network_${project}` && gateway.NetworkSettings.Networks[network]));
+for (const file of [".env", ".env.local", ".env.development", ".env.development.local"]) {
+  assert.ok(!existsSync(file), `Use a checkout without ${file}`);
+}
+const serviceKey = process.env.SERVICE_ROLE_KEY ?? process.env.SECRET_KEY;
+const anonKey = process.env.ANON_KEY ?? process.env.PUBLISHABLE_KEY;
+assert.ok(serviceKey && anonKey);
+const admin = createClient(dbOrigin.origin, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+const sql = input => execFileSync("docker", ["exec", "-i", database.Id, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-Atq"], {
+  input, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"],
+});
+const evidence = {
+  sourceSha: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+  environmentClass: "DISPOSABLE_LOOPBACK_SUPABASE",
+  databaseIdentity: project,
+  startedAt: new Date().toISOString(),
+  suite: "authenticated-workspace-access",
+  roles: [],
+};
+const proofFile = process.env.MILANO_ACCEPTANCE_RESULT ?? "/tmp/milano-workspace-acceptance.json";
+const namespace = randomUUID();
+const users = [];
+let browser;
+let server;
+let bucket;
+let stage = "startup";
+
+function startApp() {
+  const env = {
+    PATH: process.env.PATH,
+    NEXT_PUBLIC_SUPABASE_URL: dbOrigin.origin,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: anonKey,
+    SUPABASE_SERVICE_ROLE_KEY: serviceKey,
+    NEXT_PUBLIC_SITE_URL: appOrigin,
+    NEXT_TELEMETRY_DISABLED: "1",
+    MS_LOCAL_APPROVED_CHECKOUT: "true",
+    NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
+  };
+  return spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "3187"], {
+    env, stdio: "ignore",
+  });
+}
+
+try {
+  const alreadyListening = await fetch(appOrigin + "/api/health", { signal: AbortSignal.timeout(1500) }).catch(() => null);
+  assert.equal(alreadyListening, null, "Acceptance application port is already in use");
+  stage = "fresh-schema";
+  assert.equal(sql("select to_regclass('public.deals') is null;").trim(), "t", "Use a fresh disposable database");
+  assert.equal(sql("select count(*) from auth.users;").trim(), "0", "Use an empty disposable Auth directory");
+  const prerequisites = JSON.parse(readFileSync("supabase/migration-replay-plan.json", "utf8")).fresh_database_prerequisites;
+  const migrations = readdirSync("supabase/migrations").filter(file => file.endsWith(".sql")).sort();
+  for (const file of [...prerequisites, ...migrations.filter(file => !prerequisites.includes(file))]) {
+    try {
+      sql(readFileSync(`supabase/migrations/${file}`, "utf8"));
+    } catch {
+      throw Error(`Canonical migration failed in disposable Postgres: ${file}`);
+    }
+  }
+  evidence.migrationsApplied = migrations.length;
+  sql("notify pgrst, 'reload schema';");
+
+  stage = "private-storage";
+  const bucketName = `acceptance-${namespace}`;
+  const objectName = "synthetic-document.txt";
+  const bucketCreated = await admin.storage.createBucket(bucketName, { public: false });
+  assert.equal(bucketCreated.error, null);
+  bucket = bucketName;
+  const uploaded = await admin.storage.from(bucket).upload(objectName, "Synthetic acceptance fixture");
+  assert.equal(uploaded.error, null);
+  const anonymous = createClient(dbOrigin.origin, anonKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  const download = await anonymous.storage.from(bucket).download(objectName);
+  assert.ok(download.error, "Anonymous request accessed the private fixture");
+  evidence.privateStorageAnonymousDenial = true;
+
+  stage = "application-start";
+  server = startApp();
+  for (let attempt = 0; ; attempt++) {
+    assert.ok(attempt < 90 && server.exitCode === null, "Isolated application failed to start");
+    const health = await fetch(appOrigin + "/api/health", { signal: AbortSignal.timeout(2000) }).catch(() => null);
+    if (health?.ok) break;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, headless: true });
+  for (const [label, role, home, target, denied] of workspaces) {
+    const result = { role: label, passedAssertions: 0, result: "FAIL" };
+    evidence.roles.push(result);
+    stage = "provision-user";
+    const email = `${label}.${namespace}@example.invalid`;
+    const password = randomUUID();
+    const created = await admin.auth.admin.createUser({
+      email, password, email_confirm: true, app_metadata: { role },
+    });
+    assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
+    users.push(created.data.user.id);
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+    try {
+      await context.route("**/*", route => {
+        const origin = new URL(route.request().url()).origin;
+        return origin === appOrigin || origin === dbOrigin.origin ? route.continue() : route.abort();
+      });
+      const page = await context.newPage();
+      stage = "browser-login";
+      await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await page.getByLabel("Email Address", { exact: true }).fill(email);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      const [login] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: 90000 }),
+        page.getByRole("button", { name: "Continue Securely" }).click(),
+      ]);
+      assert.equal(login.status(), 200);
+      assert.equal((await login.json()).role, role);
+      result.passedAssertions++;
+      stage = "login-redirect";
+      await page.waitForURL(url => url.pathname === home, { timeout: 90000 });
+      result.passedAssertions++;
+      stage = "workspace-load";
+      const response = await page.goto(appOrigin + target, { waitUntil: "domcontentloaded", timeout: 90000 });
+      assert.equal(response?.status(), 200);
+      assert.equal(new URL(page.url()).pathname, target);
+      result.passedAssertions++;
+      stage = "workspace-refresh";
+      const refreshed = await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+      assert.equal(refreshed?.status(), 200);
+      assert.equal(new URL(page.url()).pathname, target);
+      result.passedAssertions++;
+      stage = "cross-role-denial";
+      const rejected = await context.request.get(appOrigin + denied, { maxRedirects: 0, timeout: 90000 });
+      assert.equal(rejected.status(), 307);
+      assert.equal(new URL(rejected.headers().location, appOrigin).pathname, home);
+      result.passedAssertions++;
+      result.result = "PASS";
+    } finally {
+      await context.close();
+    }
+  }
+  evidence.result = "PASS";
+} catch (error) {
+  evidence.result = "FAIL";
+  evidence.failedStage = stage;
+  // Exception messages from browser actions can contain credential-bearing input.
+  // Retain only the explicitly generated migration diagnostic and current role.
+  if (error instanceof Error && error.message.startsWith("Canonical migration failed")) {
+    evidence.failedMigration = error.message;
+  }
+  process.exitCode = 1;
+} finally {
+  await browser?.close().catch(() => {});
+  if (bucket) {
+    const emptied = await admin.storage.emptyBucket(bucket).catch(() => ({ error: true }));
+    const removed = await admin.storage.deleteBucket(bucket).catch(() => ({ error: true }));
+    if (emptied.error || removed.error) evidence.cleanupFailed = true;
+  }
+  for (const id of users.reverse()) {
+    const removed = await admin.auth.admin.deleteUser(id).catch(() => ({ error: true }));
+    if (removed.error) {
+      evidence.cleanupFailed = true;
+      process.exitCode = 1;
+    }
+  }
+  if (server?.exitCode === null) {
+    server.kill("SIGTERM");
+    await once(server, "exit");
+  }
+  evidence.completedAt = new Date().toISOString();
+  if (evidence.cleanupFailed) {
+    evidence.result = "FAIL";
+    process.exitCode = 1;
+  }
+  writeFileSync(proofFile, JSON.stringify(evidence, null, 2) + "\n", { mode: 0o600 });
+  console.log(`Workspace authentication: ${evidence.result}; ${evidence.roles.filter(role => role.result === "PASS").length}/${workspaces.length}; evidence: ${proofFile}`);
+}
