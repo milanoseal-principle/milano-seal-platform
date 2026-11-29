@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { PDFDocument } from "pdf-lib";
 
 const surface = "client_quote_acceptance";
 const cents = value => Math.round(Number(value) * 100);
@@ -219,6 +220,46 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal((await release()).status(), 409);
     assert.equal((await matter("is_paid_and_released")).is_paid_and_released, false);
     evidence.commercialStage = "synthetic-final-balance-verified-release-still-gated";
+
+    const custodyPath = `/api/dashboard/custody/${matterId}`;
+    async function uploadVersion(stage, parent) {
+      const pdf = await PDFDocument.create();
+      pdf.addPage().drawText(`Synthetic ${stage} document for isolated acceptance`);
+      const bytes = Buffer.from(await pdf.save());
+      const id = randomUUID();
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      const uploaded = await json(await founder.post(origin + custodyPath, {
+        headers: { origin },
+        multipart: {
+          request_id: id, stage, ...(parent ? { parent_id: parent } : {}),
+          file: { name: `${stage}.pdf`, mimeType: "application/pdf", buffer: bytes },
+        },
+        maxRedirects: 0, timeout: 90000,
+      }), "record document version");
+      assert.equal(uploaded.version_id, id);
+      if (stage !== "intake_upload") {
+        await json(await post(founder, custodyPath, {
+          action: "approve", version_id: id, expected_sha256: hash, reason: "Synthetic exact-document review in the disposable acceptance suite",
+        }), "approve document version");
+      }
+      return id;
+    }
+    evidence.commercialStage = "document-custody";
+    const intakeVersion = await uploadVersion("intake_upload");
+    const executedVersion = await uploadVersion("executed", intakeVersion);
+    await uploadVersion("final_packet", executedVersion);
+    evidence.commercialStage = "authorized-release";
+    const released = await json(await release(), "release approved packet");
+    assert.ok(released.hash);
+    const releaseReplay = await json(await release(), "replay release");
+    assert.equal(releaseReplay.hash, released.hash);
+    const releases = await admin.from("custody_ledger").select("id", { count: "exact", head: true })
+      .eq("deal_id", matterId).eq("event", "DOC_RELEASE_CONFIRMED");
+    assert.equal(releases.error, null);
+    assert.equal(releases.count, 1);
+    assert.equal((await matter("is_paid_and_released")).is_paid_and_released, true);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    evidence.commercialStage = "synthetic-release-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }
