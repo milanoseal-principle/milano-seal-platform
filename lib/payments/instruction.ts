@@ -4,7 +4,7 @@ import {
   calculatePaymentAmount,
   generateWisePaymentSession,
 } from "@/lib/wise/payments";
-import { localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
+import { approvedCheckoutEnabled, localApprovedCheckoutEnabled } from "@/lib/payments/localApprovedCheckout";
 import type { PaymentType } from "@/lib/wise/reference";
 
 
@@ -81,9 +81,8 @@ export async function receivePaymentInstruction(
   // Policy-authorized quotes are an isolated checkout capability. Never let
   // an inactive feature flag or unsupported payment type fall through to the
   // legacy writer, which does not enforce the automatic approval receipt.
-  const localCheckout = localApprovedCheckoutEnabled();
   if (deal.quote_approved_by === "automatic-quote-policy"
-    && (!localCheckout || paymentType !== "retainer")) {
+    && (!localApprovedCheckoutEnabled() || paymentType !== "retainer")) {
     return NextResponse.json({ error: "AUTOMATIC_QUOTE_CHECKOUT_DISABLED" }, {
       status: 409, headers: { "Cache-Control": "no-store" },
     });
@@ -102,9 +101,8 @@ export async function receivePaymentInstruction(
 
   const currency = String(deal.currency || "USD").toUpperCase();
 
-  // Exercise the new transactional path only against a local development
-  // database. Hosted payment policy and existing callers keep their path.
-  if (paymentType === "retainer" && localCheckout) {
+  // The transactional path enforces durable acceptance and issues the retainer atomically.
+  if (paymentType === "retainer" && approvedCheckoutEnabled()) {
     const quoteApprovedAt = deal.quote_approved_at;
     if (typeof quoteApprovedAt !== "string" || deal.quote_review_required !== false
       || (body.quoteVersion !== undefined && body.quoteVersion !== quoteApprovedAt)) {

@@ -176,7 +176,7 @@ test("approved retainer issuance is atomic, replayable and service-only", async 
   }
 });
 
-test("the isolated endpoint refuses a replay that differs from its canonical instruction", async (t) => {
+test("the retainer endpoint refuses a replay that differs from its canonical instruction", async (t) => {
   const [{ NextRequest }, { receivePaymentInstruction }] = await Promise.all([
     import("next/server"), import("@/lib/payments/instruction"),
   ]);
@@ -184,6 +184,9 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
     NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
     SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-key",
     MS_LOCAL_APPROVED_CHECKOUT: "true",
+    MS_HOSTED_APPROVED_CHECKOUT: "false",
+    VERCEL_ENV: "",
+    NODE_ENV: "test",
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-beneficiary",
   };
   const original = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
@@ -198,10 +201,11 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
   let mismatch: Record<string, unknown> = {};
   let automatic = false;
   let instructionCalls = 0;
+  let instructionRpcAvailable = true;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
-    assert.equal(url.origin, env.NEXT_PUBLIC_SUPABASE_URL);
+    assert.equal(url.origin, process.env.NEXT_PUBLIC_SUPABASE_URL);
     if (url.pathname.endsWith("/deals")) {
       return Response.json([{
         id: matterId, deal_id: "MS-FIXTURE", currency: "USD", amount_due: 6.88,
@@ -211,6 +215,7 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
     }
     instructionCalls += 1;
     assert.ok(url.pathname.endsWith("/rpc/issue_accepted_retainer_instruction"));
+    if (!instructionRpcAvailable) return Response.json({ code: "PGRST202" }, { status: 404 });
     const payload = await request.json();
     assert.equal(payload.p_quote_approved_at, "2026-11-27T12:00:00Z");
     assert.equal(payload.p_reference, "MS-FIXTURE-R");
@@ -261,4 +266,20 @@ test("the isolated endpoint refuses a replay that differs from its canonical ins
   const allowed = await pay();
   assert.equal(allowed.status, 200);
   assert.equal(instructionCalls, before + 1);
+
+  Object.assign(process.env, { NODE_ENV: "production" });
+  process.env.VERCEL_ENV = "production";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://checkout-fixture.supabase.co";
+  process.env.MS_HOSTED_APPROVED_CHECKOUT = "true";
+  assert.equal((await pay()).status, 409, "hosted opt-in leaves automatic quotes disabled");
+  automatic = false;
+  assert.equal((await pay()).status, 200, "hosted approved checkout uses the acceptance RPC");
+  assert.equal(instructionCalls, before + 2);
+
+  instructionRpcAvailable = false;
+  const unavailable = await pay();
+  assert.equal(unavailable.status, 503, "older schema fails closed without attempting the legacy writer");
+  assert.deepEqual(await unavailable.json(), { error: "WISE_INSTRUCTION_UNAVAILABLE" });
+  assert.equal(instructionCalls, before + 3);
+
 });
