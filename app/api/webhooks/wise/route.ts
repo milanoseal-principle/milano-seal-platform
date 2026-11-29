@@ -6,6 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { appendLedger, CUSTODY_EVENTS } from "@/lib/custodyLedger";
 import { notifyClient } from "@/lib/notifications/orchestrator";
 import { createHash } from "crypto";
+import { reconcileWiseFinalBalanceStatement } from "@/lib/wise/reconciliation";
 import { ignoreLatePendingEvent } from "@/lib/wise/outOfOrderGuard";
 
 export const dynamic = "force-dynamic";
@@ -169,7 +170,8 @@ export async function POST(req: NextRequest) {
   }
 
   const signature = req.headers.get("X-Signature-SHA256");
-  const valid = checkTestBypass(req) || (await verifyWiseSignature(rawBody, signature));
+  const signatureVerified = await verifyWiseSignature(rawBody, signature);
+  const valid = signatureVerified || checkTestBypass(req);
   if (!valid) {
     console.warn("[wise-webhook] invalid signature — delivery:", deliveryId);
     try {
@@ -297,6 +299,7 @@ export async function POST(req: NextRequest) {
       resource,
       currentState,
       testNotification,
+      signatureVerified,
       env,
       eventRowId,
       occurredAt,
@@ -322,6 +325,7 @@ async function processWiseEvent(opts: {
   resource: Record<string, unknown>;
   currentState: string;
   testNotification: boolean;
+  signatureVerified: boolean;
   env: string;
   eventRowId: string | null;
   occurredAt: string;
@@ -333,6 +337,7 @@ async function processWiseEvent(opts: {
     resource,
     currentState,
     testNotification,
+    signatureVerified,
     env,
     eventRowId,
     supabase,
@@ -378,6 +383,23 @@ async function processWiseEvent(opts: {
           ? "balance_update_requires_statement_reconciliation"
           : "no_reference";
     await flagForReview(supabase, eventRowId, reason, null);
+    return;
+  }
+
+  if (reference.endsWith("-F")) {
+    // An incoming notification may prompt a statement lookup. Settlement
+    // requires a matching statement credit and its explicit fee and resource.
+    if (eventType !== "swift-in#credit" || testNotification || !signatureVerified || !eventRowId) {
+      await flagForReview(supabase, eventRowId, "final_balance_requires_statement_reconciliation", reference);
+      return;
+    }
+    if (!(await reconcileWiseFinalBalanceStatement(reference, { admin: supabase }))) {
+      await flagForReview(supabase, eventRowId, "final_balance_statement_evidence_unavailable", reference);
+      return;
+    }
+    const { error } = await supabase.from("wise_webhook_events")
+      .update({ processed: true, processed_at: new Date().toISOString() }).eq("id", eventRowId);
+    if (error) throw error;
     return;
   }
 

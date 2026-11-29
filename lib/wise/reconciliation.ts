@@ -139,13 +139,13 @@ function exactReferencePresent(value: unknown, reference: string): boolean {
   const serialized = JSON.stringify(value ?? {}).toUpperCase();
   const needle = reference.trim().toUpperCase();
   if (!needle) return false;
-  const index = serialized.indexOf(needle);
-  if (index < 0) return false;
-
-  const before = index > 0 ? serialized[index - 1] : "";
-  const after = serialized[index + needle.length] ?? "";
-  const tokenChar = /[A-Z0-9]/;
-  return !tokenChar.test(before) && !tokenChar.test(after);
+  const tokenChar = /[A-Z0-9_-]/;
+  for (let index = serialized.indexOf(needle); index >= 0; index = serialized.indexOf(needle, index + needle.length)) {
+    if (!tokenChar.test(serialized[index - 1] ?? "") && !tokenChar.test(serialized[index + needle.length] ?? "")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function activityResourceId(activity: WiseActivity): string | null {
@@ -503,6 +503,59 @@ async function confirmFromStatement(params: {
     }
     throw error;
   }
+}
+
+export async function reconcileWiseFinalBalanceStatement(
+  reference: string,
+  io: ReconciliationIO = {},
+): Promise<boolean> {
+  const admin = io.admin ?? createAdminClient();
+  const { data: instruction, error } = await admin.from("payments")
+    .select("matter_id,payment_amount,payment_currency,created_at,payment_status")
+    .eq("wise_reference", reference).eq("payment_type", "final_balance").maybeSingle();
+  if (error) throw error;
+  if (instruction?.payment_status === "payment_confirmed") return true;
+  if (instruction?.payment_status !== "awaiting_payment") return false;
+
+  const currency = instruction.payment_currency;
+  const since = instruction.created_at;
+  const until = new Date().toISOString();
+  if (!/^[A-Z]{3}$/.test(currency ?? "") || !since || !Number.isFinite(Date.parse(since)) || Date.parse(since) >= Date.parse(until)) {
+    return false;
+  }
+  const amountDue = Number(instruction.payment_amount);
+  if (!Number.isFinite(amountDue) || amountDue <= 0) return false;
+
+  const balance = await (io.getStandardBalance ?? getStandardBalance)(currency);
+  if (!balance?.id) return false;
+  const statement = await (io.getBalanceStatement ?? getBalanceStatement)({
+    balanceId: String(balance.id), currency, since, until,
+  });
+  const matches = (statement.transactions ?? []).filter(transaction =>
+    exactReferencePresent(transaction.details, reference) &&
+    statementTransactionMatches({ transaction, matterReference: reference, providerResourceId: null,
+      amountDue, currency, attemptStartedAt: since }));
+  if (matches.length !== 1) return false;
+
+  const transaction = matches[0];
+  const resourceId = transaction.referenceNumber?.trim();
+  const settledAt = transaction.date;
+  const net = transaction.amount?.value;
+  const rawFee = transaction.totalFees?.value;
+  if (!resourceId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(resourceId) ||
+      !settledAt || Date.parse(settledAt) > Date.parse(until) ||
+      typeof net !== "number" || !Number.isFinite(net) || net <= 0 ||
+      typeof rawFee !== "number" || !Number.isFinite(rawFee) ||
+      transaction.totalFees?.currency !== currency) return false;
+
+  const { error: confirmationError } = await admin.rpc("confirm_wise_final_balance_from_provider_notification", {
+    p_deal_id: instruction.matter_id, p_payment_reference: reference, p_provider_resource_id: resourceId,
+    p_gross_amount: amountDue, p_net_amount: net, p_fee_amount: Math.abs(rawFee),
+    p_currency: currency, p_settled_at: settledAt, p_evidence_locator: `wise:statement:${resourceId}`,
+    p_actor: "wise-statement-reconciliation",
+  });
+  if (confirmationError) throw confirmationError;
+  return true;
 }
 
 function noReferenceResult(deal: DealPaymentRow): WiseReconciliationResult {
