@@ -13,6 +13,7 @@ begin
     or d.payment_status is distinct from 'paid'
     or d.payment_settlement_status is distinct from 'cleared'
     or d.payment_confirmed_at is null
+    or d.payment_attempt_id is null
     or d.invoice_retainer is null or d.invoice_retainer <= 0
     or d.amount_due is distinct from d.invoice_retainer
     or d.amount_paid is distinct from d.invoice_retainer
@@ -200,6 +201,12 @@ begin
     d.id, p_payment_reference, p_provider_resource_id, p_gross_amount, p_net_amount, p_fee_amount,
     p_currency, p_settled_at, left(btrim(p_evidence_locator), 500), left(btrim(p_actor), 200), result, clock_timestamp()
   );
+  -- Keep the provider resource bound across both obligations. The existing
+  -- retainer authority refuses a resource claimed without its retainer attempt.
+  insert into public.matter_evidence_ledger (matter_id,event_type,domain,actor_type,occurred_at,source,source_reference,metadata)
+  values (d.id,'WISE_FINAL_BALANCE_SETTLEMENT_CONFIRMED','payment','provider',p_settled_at,'wise-attempt-authority',
+    p_provider_resource_id,jsonb_build_object('payment_id',instruction.id,'amount',p_gross_amount,
+      'currency',p_currency,'reference',p_payment_reference));
   update public.payments set payment_status = 'payment_confirmed', payment_confirmed = true, paid_at = p_settled_at where id = instruction.id;
   update public.deals set balance_payment_status = 'paid', balance_paid_at = p_settled_at,
     balance_amount_received = p_gross_amount where id = d.id;

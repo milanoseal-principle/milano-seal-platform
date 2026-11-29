@@ -9,7 +9,7 @@ import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
 const workspaces = [
-  ["founder", "founder_admin", "/dashboard/founder", "/dashboard/founder", "/portal/invoice"],
+  ["founder", "founder", "/dashboard/founder", "/dashboard/founder", "/portal/invoice"],
   ["administrator", "admin", "/dashboard/admin", "/dashboard/admin", "/portal/invoice"],
   ["operator", "execution_coordinator", "/dashboard", "/dashboard", "/portal/invoice"],
   ["alliance-management", "admin", "/dashboard/admin", "/dashboard/alliance/accounts", "/portal/invoice"],
@@ -230,6 +230,15 @@ try {
       await context.close();
     }
   }
+  stage = "provision-release-authority";
+  const releaseEmail = `release-founder.${namespace}@example.invalid`;
+  const releasePassword = randomUUID();
+  const releaseUser = await admin.auth.admin.createUser({
+    email: releaseEmail, password: releasePassword, email_confirm: true, app_metadata: { role: "founder_admin" },
+  });
+  assert.ok(releaseUser.data.user?.id);
+  users.push(releaseUser.data.user.id);
+  credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   stage = "commercial-checkout";
   await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace });
   evidence.result = "PASS";

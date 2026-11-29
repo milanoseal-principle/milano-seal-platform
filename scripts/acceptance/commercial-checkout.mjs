@@ -35,6 +35,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
 
   try {
     const founder = await login("founder");
+    const releaseFounder = await login("release-founder");
     const operator = await login("operator");
     const client = await login("client");
 
@@ -171,7 +172,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
 
     const retainerColumns = "payment_status,payment_confirmed,payment_confirmed_at,payment_settlement_status,amount_paid,amount_due,wise_reference,wise_transaction_reference";
     const originalRetainer = await matter(retainerColumns);
-    const release = () => post(founder, `/api/deals/${matterId}/release`, {});
+    const release = () => post(releaseFounder, `/api/deals/${matterId}/release`, {});
     assert.equal((await release()).status(), 409);
 
     evidence.commercialStage = "final-balance-issuance";
@@ -205,6 +206,12 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(settled.canonicalConfirmation.existing, false);
     const replay = await json(await recover(founder, finalEvidence), "replay final balance settlement");
     assert.equal(replay.canonicalConfirmation.existing, true);
+    const wrongObligation = await admin.rpc("confirm_wise_payment_for_deal", {
+      p_deal_id: matterId, p_payment_reference: instruction.reference,
+      p_wise_transaction_reference: finalEvidence.providerResourceId,
+      p_amount: Number(instruction.amount), p_currency: offer.currency, p_actor: "isolated-acceptance",
+    });
+    assert.match(wrongObligation.error?.message ?? "", /provider_resource_invalidated_or_mismatched/);
     assert.deepEqual(await matter(retainerColumns), originalRetainer);
     const clearance = await matter("status,balance_payment_status,balance_paid_at,balance_amount_received,is_paid_and_released");
     assert.equal(clearance.status, "in_execution");
@@ -228,7 +235,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
       const bytes = Buffer.from(await pdf.save());
       const id = randomUUID();
       const hash = createHash("sha256").update(bytes).digest("hex");
-      const uploaded = await json(await founder.post(origin + custodyPath, {
+      const uploaded = await json(await releaseFounder.post(origin + custodyPath, {
         headers: { origin },
         multipart: {
           request_id: id, stage, ...(parent ? { parent_id: parent } : {}),
@@ -238,7 +245,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
       }), "record document version");
       assert.equal(uploaded.version_id, id);
       if (stage !== "intake_upload") {
-        await json(await post(founder, custodyPath, {
+        await json(await post(releaseFounder, custodyPath, {
           action: "approve", version_id: id, expected_sha256: hash, reason: "Synthetic exact-document review in the disposable acceptance suite",
         }), "approve document version");
       }
