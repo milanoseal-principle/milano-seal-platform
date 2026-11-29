@@ -20,6 +20,10 @@ const workspaces = [
   ["client", "client", "/portal", "/portal", "/dashboard/admin"],
 ];
 
+const commercialRoles = new Set(["founder", "operator", "client"]);
+const commercialOnly = process.env.MILANO_ACCEPTANCE_COMMERCE_ONLY === "1";
+const selectedWorkspaces = commercialOnly ? workspaces.filter(([label]) => commercialRoles.has(label)) : workspaces;
+
 // Only the pinned disposable Docker project can receive fixture writes.
 const project = process.env.MILANO_ACCEPTANCE_PROJECT_ID ?? "";
 assert.equal(process.env.MILANO_ACCEPTANCE_MODE, "local");
@@ -50,7 +54,7 @@ const evidence = {
   environmentClass: "DISPOSABLE_LOOPBACK_SUPABASE",
   databaseIdentity: project,
   startedAt: new Date().toISOString(),
-  suite: "authenticated-workspace-access",
+  suite: commercialOnly ? "authenticated-commercial-checkout" : "authenticated-workspaces-and-checkout",
   roles: [],
 };
 const proofFile = process.env.MILANO_ACCEPTANCE_RESULT ?? "/tmp/milano-workspace-acceptance.json";
@@ -145,7 +149,7 @@ try {
     await intake.close();
   }
 
-  for (const [label, role, home, target, denied] of workspaces) {
+  for (const [label, role, home, target, denied] of selectedWorkspaces) {
     const result = { role: label, passedAssertions: 0, result: "FAIL" };
     evidence.roles.push(result);
     stage = "provision-user";
@@ -156,7 +160,7 @@ try {
     });
     assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
     users.push(created.data.user.id);
-    if (["founder", "operator", "client"].includes(label)) credentials.set(label, { email, password });
+    if (commercialRoles.has(label)) credentials.set(label, { email, password });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
@@ -262,5 +266,5 @@ try {
     process.exitCode = 1;
   }
   writeFileSync(proofFile, JSON.stringify(evidence, null, 2) + "\n", { mode: 0o600 });
-  console.log(`Workspace authentication: ${evidence.result}; ${evidence.roles.filter(role => role.result === "PASS").length}/${workspaces.length}; evidence: ${proofFile}`);
+  console.log(`Workspace authentication: ${evidence.result}; ${evidence.roles.filter(role => role.result === "PASS").length}/${selectedWorkspaces.length}; evidence: ${proofFile}`);
 }

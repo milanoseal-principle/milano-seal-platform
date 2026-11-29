@@ -18,7 +18,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
   }
 
   const post = (session, path, data) => session.post(origin + path, {
-    headers: { origin }, data, timeout: 90000,
+    headers: { origin }, data, timeout: 90000, maxRedirects: 0,
   });
   async function login(label) {
     const context = await browser.newContext();
@@ -106,6 +106,10 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     evidence.commercialStage = "retainer";
     const invoice = await json(await client.get(origin + `/api/portal/me/invoice?deal_id=${matterId}`), "read approved invoice");
     assert.equal(invoice.pricingStatus, "approved");
+    assert.equal(invoice.invoice.currency, offer.currency);
+    assert.equal(cents(invoice.invoice.finalTotal), offer.total_cents);
+    assert.equal(cents(invoice.invoice.retainer), offer.retainer_cents);
+    assert.equal(cents(invoice.invoice.balance), offer.final_balance_cents);
     const pay = () => post(client, `/api/deals/${matterId}/pay`, { paymentType: "retainer", quoteVersion: quote.quote_approved_at });
     const firstInstruction = await pay();
     assert.equal(firstInstruction.status(), 200);
