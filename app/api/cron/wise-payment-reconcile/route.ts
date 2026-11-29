@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { reconcileObservedWisePayments } from "@/lib/wise/reconciliation";
+import { reconcileObservedWisePayments, reconcilePendingWiseFinalBalances } from "@/lib/wise/reconciliation";
 import { scanWiseReconciliationExceptions } from "@/lib/wise/reconciliation-exceptions";
 import { notifyClient } from "@/lib/notifications/orchestrator";
 import { sendPaymentClearedAlerts } from "@/lib/notifications/transactionalEmailAlerts";
@@ -60,6 +60,7 @@ export async function GET(request: NextRequest) {
     }
 
     const exceptions = await scanWiseReconciliationExceptions();
+    const finalBalances = await reconcilePendingWiseFinalBalances({ admin });
 
     if (run?.id) {
       await admin
@@ -67,12 +68,13 @@ export async function GET(request: NextRequest) {
         .update({
           finished_at: new Date().toISOString(),
           status: "completed",
-          payments_checked: result.checked,
+          payments_checked: result.checked + finalBalances.checked,
           mismatches_found:
             result.results.filter(
               (item) => item.providerStatus === "CANCELLED" || item.providerStatus === "REQUIRES_ATTENTION",
             ).length + exceptions.openedOrUpdated,
           notes: JSON.stringify({
+            finalBalances,
             providerMatched: result.providerMatched,
             settlementConfirmed: result.settlementConfirmed,
             exceptionQueueChecked: exceptions.checked,
@@ -89,6 +91,7 @@ export async function GET(request: NextRequest) {
       providerMatched: result.providerMatched,
       settlementConfirmed: result.settlementConfirmed,
       exceptions,
+      finalBalances,
     });
   } catch (error) {
     console.error("[wise-reconcile-cron] failed", error instanceof Error ? error.message : "unknown_error");

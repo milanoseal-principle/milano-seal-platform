@@ -246,7 +246,7 @@ try {
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   stage = "commercial-checkout";
-  await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace });
+  await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
   evidence.result = "PASS";
 } catch (error) {
   evidence.result = "FAIL";

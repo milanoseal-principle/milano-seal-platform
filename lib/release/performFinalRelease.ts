@@ -91,6 +91,12 @@ export async function performFinalRelease(opts: {
   const versions=await adminClient.from('document_versions').select('id').eq('matter_id',deal.id).eq('stage','final_packet').eq('approval_status','release_ready').order('id').limit(101);
   if(versions.error||!versions.data?.length||versions.data.length>100)return {status:409,body:{ok:false,required_action:'Review and mark the exact final packet document versions release-ready before release.'}};
   const released=await adminClient.rpc('record_document_release',{p_actor:actorId,p_matter:deal.id,p_versions:versions.data.map(version=>version.id)});
+  if (released.error?.message === "VERIFIED_SETTLEMENT_AND_ZERO_BALANCE_REQUIRED") {
+    return {
+      status: 409,
+      body: { ok: false, blocked: true, code: "VERIFIED_SETTLEMENT_AND_ZERO_BALANCE_REQUIRED" },
+    };
+  }
   const result=released.error?null:released.data;
 
   if (!result) {

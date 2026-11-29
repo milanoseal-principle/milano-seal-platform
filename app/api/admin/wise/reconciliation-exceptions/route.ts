@@ -59,6 +59,25 @@ export async function POST(req: NextRequest) {
   const providerResourceId = String(body.providerResourceId ?? "").trim();
   const currency = String(body.currency ?? "").trim().toUpperCase();
   const evidenceLocator = String(body.evidenceLocator ?? "").trim();
+  if (body.action === "invalidate_final_balance") {
+    if (req.headers.get("origin") !== new URL(req.url).origin || req.headers.get("sec-fetch-site") === "cross-site") {
+      return NextResponse.json({ error: "SAME_ORIGIN_REQUIRED" }, { status: 403 });
+    }
+    const { providerEventId, kind, amount, occurredAt } = body;
+    if (!matterId || !paymentReference || !providerResourceId || !evidenceLocator ||
+        typeof providerEventId !== "string" || (kind !== "refund" && kind !== "reversal") ||
+        typeof amount !== "number" || !Number.isFinite(amount) || typeof occurredAt !== "string" ||
+        !Number.isFinite(Date.parse(occurredAt)) || !/^[A-Z]{3}$/.test(currency)) {
+      return NextResponse.json({ error: "INVALID_INVALIDATION_EVIDENCE" }, { status: 400 });
+    }
+    const { data, error } = await createAdminClient().rpc("invalidate_wise_final_balance", {
+      p_deal_id: matterId, p_reference: paymentReference, p_resource: providerResourceId,
+      p_event_id: providerEventId, p_kind: kind, p_currency: currency, p_amount: amount,
+      p_occurred_at: occurredAt, p_evidence_locator: evidenceLocator, p_actor: auth.user.id,
+    });
+    if (error) return NextResponse.json({ error: "WISE_INVALIDATION_REJECTED" }, { status: 409 });
+    return NextResponse.json({ ok: true, invalidation: data });
+  }
   const settledAt = String(body.settledAt ?? "").trim();
   const grossAmount = Number(body.grossAmount);
   const netAmount = Number(body.netAmount);

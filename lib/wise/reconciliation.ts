@@ -139,13 +139,13 @@ function exactReferencePresent(value: unknown, reference: string): boolean {
   const serialized = JSON.stringify(value ?? {}).toUpperCase();
   const needle = reference.trim().toUpperCase();
   if (!needle) return false;
-  const index = serialized.indexOf(needle);
-  if (index < 0) return false;
-
-  const before = index > 0 ? serialized[index - 1] : "";
-  const after = serialized[index + needle.length] ?? "";
-  const tokenChar = /[A-Z0-9]/;
-  return !tokenChar.test(before) && !tokenChar.test(after);
+  const tokenChar = /[A-Z0-9_-]/;
+  for (let index = serialized.indexOf(needle); index >= 0; index = serialized.indexOf(needle, index + needle.length)) {
+    if (!tokenChar.test(serialized[index - 1] ?? "") && !tokenChar.test(serialized[index + needle.length] ?? "")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function activityResourceId(activity: WiseActivity): string | null {
@@ -502,6 +502,124 @@ async function confirmFromStatement(params: {
       return { confirmed: false, scaRequired: false, checked: false, transactionReference: null, accessStatus: error.status };
     }
     throw error;
+  }
+}
+
+type FinalBalanceInstruction = {
+  matter_id: string;
+  payment_amount: number | string;
+  payment_currency: string;
+  created_at: string;
+};
+
+const finalBalanceColumns = "id,wise_reference,matter_id,payment_amount,payment_currency,created_at,payment_status";
+
+async function fetchFinalBalanceStatement(currency: string, since: string, until: string, io: ReconciliationIO) {
+  const balance = await (io.getStandardBalance ?? getStandardBalance)(currency);
+  if (!balance?.id) return { transactions: [] };
+  return (io.getBalanceStatement ?? getBalanceStatement)({ balanceId: String(balance.id), currency, since, until });
+}
+
+export async function reconcileWiseFinalBalanceStatement(
+  reference: string,
+  io: ReconciliationIO = {},
+): Promise<boolean> {
+  const admin = io.admin ?? createAdminClient();
+  const { data: instruction, error } = await admin.from("payments")
+    .select(finalBalanceColumns)
+    .eq("wise_reference", reference).eq("payment_type", "final_balance").maybeSingle();
+  if (error) throw error;
+  if (instruction?.payment_status === "payment_confirmed") return true;
+  if (instruction?.payment_status !== "awaiting_payment") return false;
+
+  return confirmFinalBalanceStatement(reference, instruction, new Date().toISOString(),
+    (currency, since, until) => fetchFinalBalanceStatement(currency, since, until, io), admin);
+}
+
+async function confirmFinalBalanceStatement(
+  reference: string,
+  instruction: FinalBalanceInstruction,
+  until: string,
+  load: (currency: string, since: string, until: string) => Promise<WiseStatement>,
+  admin: ReturnType<typeof createAdminClient>,
+): Promise<boolean> {
+  const currency = instruction.payment_currency;
+  const since = instruction.created_at;
+  if (!/^[A-Z]{3}$/.test(currency ?? "") || !since || !Number.isFinite(Date.parse(since)) || Date.parse(since) >= Date.parse(until)) {
+    return false;
+  }
+  const amountDue = Number(instruction.payment_amount);
+  if (!Number.isFinite(amountDue) || amountDue <= 0) return false;
+
+  const statement = await load(currency, since, until);
+  const matches = (statement.transactions ?? []).filter(transaction =>
+    exactReferencePresent(transaction.details, reference) &&
+    statementTransactionMatches({ transaction, matterReference: reference, providerResourceId: null,
+      amountDue, currency, attemptStartedAt: since }));
+  if (matches.length !== 1) return false;
+
+  const transaction = matches[0];
+  const resourceId = transaction.referenceNumber?.trim();
+  const settledAt = transaction.date;
+  const net = transaction.amount?.value;
+  const rawFee = transaction.totalFees?.value;
+  if (!resourceId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(resourceId) ||
+      !settledAt || Date.parse(settledAt) > Date.parse(until) ||
+      typeof net !== "number" || !Number.isFinite(net) || net <= 0 ||
+      typeof rawFee !== "number" || !Number.isFinite(rawFee) ||
+      transaction.totalFees?.currency !== currency) return false;
+
+  const { error: confirmationError } = await admin.rpc("confirm_wise_final_balance_from_provider_notification", {
+    p_deal_id: instruction.matter_id, p_payment_reference: reference, p_provider_resource_id: resourceId,
+    p_gross_amount: amountDue, p_net_amount: net, p_fee_amount: Math.abs(rawFee),
+    p_currency: currency, p_settled_at: settledAt, p_evidence_locator: `wise:statement:${resourceId}`,
+    p_actor: "wise-statement-reconciliation",
+  });
+  if (confirmationError) throw confirmationError;
+  return true;
+}
+
+// Scan the entire eligible cohort in stable ID order. A statement is shared
+// only within one run and still matched against each instruction's issue time.
+export async function reconcilePendingWiseFinalBalances(io: ReconciliationIO = {}) {
+  const admin = io.admin ?? createAdminClient();
+  const now = Date.now();
+  const until = new Date(now).toISOString();
+  const since = new Date(now - 30 * 86_400_000).toISOString();
+  const statements = new Map<string, Promise<WiseStatement>>();
+  const load = (currency: string) => {
+    let statement = statements.get(currency);
+    if (!statement) {
+      statement = fetchFinalBalanceStatement(currency, since, until, io);
+      statements.set(currency, statement);
+    }
+    return statement;
+  };
+  const summary = { checked: 0, confirmed: 0, failed: 0 };
+  let lastId: string | undefined;
+  while (true) {
+    let query = admin.from("payments")
+      .select(finalBalanceColumns)
+      .eq("payment_type", "final_balance").eq("payment_status", "awaiting_payment")
+      .gte("created_at", since).lt("created_at", until).order("id").limit(100);
+    if (lastId) query = query.gt("id", lastId);
+    const { data: instructions, error } = await query;
+    if (error) throw error;
+    if (!instructions?.length) return summary;
+
+    for (const instruction of instructions) {
+      summary.checked++;
+      if (!instruction.wise_reference?.endsWith("-F")) continue;
+      try {
+        if (await confirmFinalBalanceStatement(instruction.wise_reference, instruction, until, load, admin)) {
+          summary.confirmed++;
+        }
+      } catch {
+        summary.failed++;
+      }
+    }
+    if (instructions.length < 100) return summary;
+    lastId = instructions[instructions.length - 1].id;
   }
 }
 

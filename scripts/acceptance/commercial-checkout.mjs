@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 const surface = "client_quote_acceptance";
 const cents = value => Math.round(Number(value) * 100);
 
-export async function exerciseCommercialCheckout({ browser, origin, admin, matterId, credentials, evidence, namespace }) {
+export async function exerciseCommercialCheckout({ browser, origin, admin, matterId, credentials, evidence, namespace, sql }) {
   const contexts = [];
   async function json(response, action) {
     const body = await response.json().catch(() => ({}));
@@ -228,6 +228,30 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal((await matter("is_paid_and_released")).is_paid_and_released, false);
     evidence.commercialStage = "synthetic-final-balance-verified-release-still-gated";
 
+    // Roll back a full reversal and verify the live fixture can still release.
+    const refundSignature = "public.invalidate_wise_final_balance(uuid,text,text,text,text,text,numeric,timestamptz,text,uuid)";
+    const releaseActor = await admin.auth.admin.listUsers();
+    assert.equal(releaseActor.error, null);
+    const founderActor = releaseActor.data.users.find(user => user.email === credentials.get("founder").email);
+    assert.ok(founderActor);
+    const quoteSql = value => "'" + String(value).replaceAll("'", "''") + "'";
+    const rollbackEvent = randomUUID();
+    const rollbackArgs = [
+      matterId, final.reference, finalEvidence.providerResourceId, rollbackEvent, "reversal",
+      final.currency, final.amount, new Date().toISOString(), "acceptance:rollback-reversal", founderActor.id,
+    ].map(quoteSql).join(",");
+    assert.equal(sql(`
+      select string_agg(has_function_privilege(role,${quoteSql(refundSignature)},'EXECUTE')::text, ',' order by role)
+      from unnest(array['anon','authenticated','service_role']) role;
+    `).trim(), "false,false,true");
+    const rolledBack = sql(`begin; select public.invalidate_wise_final_balance(${rollbackArgs}); rollback;`);
+    assert.equal(JSON.parse(rolledBack.trim()).status, "reversed");
+    assert.deepEqual(await matter("status,balance_payment_status,balance_paid_at,balance_amount_received,is_paid_and_released"), clearance);
+    assert.equal(sql(`
+      select count(*) from public.matter_evidence_ledger where provider_event_id =
+        ${quoteSql("wise-final-balance-invalidation:" + rollbackEvent)};
+    `).trim(), "0");
+
     const custodyPath = `/api/dashboard/custody/${matterId}`;
     async function uploadVersion(stage, parent) {
       const pdf = await PDFDocument.create();
@@ -291,6 +315,51 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal((await matter("status")).status, "completed");
     assert.deepEqual(await matter(retainerColumns), originalRetainer);
     evidence.commercialStage = "synthetic-delivery-and-close-verified";
+
+    evidence.commercialStage = "synthetic-final-balance-invalidation";
+    const adjustment = {
+      ...finalEvidence, action: "invalidate_final_balance", kind: "refund",
+      providerEventId: randomUUID(), amount: 0.01, occurredAt: new Date().toISOString(),
+      evidenceLocator: "acceptance:synthetic-final-refund",
+    };
+    assert.equal((await recover(operator, adjustment)).status(), 403);
+    for (const invalid of [
+      { currency: "EUR" }, { amount: final.amount + 1 }, { providerResourceId: randomUUID() },
+      { matterId: randomUUID() }, { paymentReference: instruction.reference },
+    ]) {
+      assert.equal((await recover(founder, { ...adjustment, ...invalid })).status(), 409);
+    }
+    const refund = await json(await recover(founder, adjustment), "record partial final refund");
+    assert.deepEqual(refund.invalidation, { remaining: (cents(final.amount) - 1) / 100, status: "partially_refunded", existing: false });
+    assert.equal((await json(await recover(founder, adjustment), "replay partial refund")).invalidation.existing, true);
+    assert.equal((await recover(founder, { ...adjustment, amount: 0.02 })).status(), 409);
+    assert.equal((await recover(founder, finalEvidence)).status(), 409);
+    assert.equal((await release()).status(), 409);
+
+    const reversal = {
+      ...adjustment, kind: "reversal", providerEventId: randomUUID(),
+      amount: (cents(final.amount) - 1) / 100,
+      evidenceLocator: "acceptance:synthetic-final-reversal",
+    };
+    assert.equal((await recover(founder, { ...reversal, amount: 0.01 })).status(), 409);
+    const [lateSettlement, reversed] = await Promise.all([recover(founder, finalEvidence), recover(founder, reversal)]);
+    assert.equal(lateSettlement.status(), 409);
+    assert.deepEqual((await json(reversed, "record final reversal")).invalidation, { remaining: 0, status: "reversed", existing: false });
+    assert.equal((await json(await recover(founder, reversal), "replay final reversal")).invalidation.existing, true);
+    assert.equal((await recover(founder, finalEvidence)).status(), 409);
+    assert.deepEqual(await matter(retainerColumns), originalRetainer);
+    assert.deepEqual(await matter("status,is_paid_and_released,balance_payment_status,balance_amount_received"), {
+      status: "completed", is_paid_and_released: true, balance_payment_status: "reversed", balance_amount_received: 0,
+    });
+    const exceptions = await admin.from("matter_evidence_ledger").select("id", { count: "exact", head: true })
+      .eq("matter_id", matterId).eq("event_type", "WISE_FINAL_BALANCE_POST_RELEASE_EXCEPTION");
+    assert.equal(exceptions.error, null);
+    assert.equal(exceptions.count, 2);
+    const preserved = await admin.from("wise_provider_settlement_evidence").select("gross_amount")
+      .eq("provider_resource_id", finalEvidence.providerResourceId).single();
+    assert.equal(preserved.error, null);
+    assert.equal(cents(preserved.data.gross_amount), cents(final.amount));
+    evidence.commercialStage = "synthetic-final-balance-invalidation-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }

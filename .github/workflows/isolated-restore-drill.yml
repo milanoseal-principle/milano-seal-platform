@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       rehearse_checkout:
-        description: "Rehearse the seven pinned checkout migrations on archive 20261129T000602Z only"
+        description: "Rehearse the ten pinned checkout and fulfillment migrations on archive 20261129T000602Z only"
         type: boolean
         required: false
         default: false
@@ -244,6 +244,9 @@ jobs:
           49d0c9525eeffb85af05c02f9dc18a8e733054c57dc50c545bf414e3dcb6f1da  20261128151331_quote_acceptance_terms_supersession.sql
           49c61b87750254a4b0c998c452e86859ce136569c607dabb9d8a820d66691f03  20261128152303_approved_automatic_quote_policy.sql
           e601bb361de325c74f107a669782005dd676342d7bf12025ecb57f8a54349fef  20261128153224_persist_policy_authorized_quote.sql
+          81b83354fd6530582f01be2957468dbd43ae6b423c849c1b936b12e5c2512a4e  20261129160000_atomic_final_balance_authority.sql
+          4cfc7622b63634de84c5c8c55b364b1a393c4e6a93f7fcf7d630a726dfdac6e3  20261129161000_courier_custody_hash_compatibility.sql
+          4bc43027a7bd6a12eaeef6d82d94d8016f788a7d0ad5eabe6988f10e24254667  20261129215005_wise_final_balance_invalidation.sql
           HASHES
           sha256sum --strict -c "$DRILL/checkout.sha256"
           # Use the existing disposable PostgreSQL client, not the hosted connector.
@@ -263,6 +266,11 @@ jobs:
                OR to_regprocedure('public.issue_approved_retainer_instruction(uuid,timestamp with time zone,numeric,text,text,text)') IS NOT NULL
                OR to_regprocedure('public.accept_client_quote_offer(uuid,uuid,jsonb)') IS NOT NULL
                OR to_regprocedure('public.persist_automatic_quote(uuid,uuid,jsonb)') IS NOT NULL
+               OR to_regprocedure('public.issue_final_balance_instruction(uuid,uuid,numeric,text,text,text,text)') IS NOT NULL
+               OR to_regprocedure('public.confirm_wise_final_balance_from_provider_notification(uuid,text,text,numeric,numeric,numeric,text,timestamptz,text,text)') IS NOT NULL
+               OR to_regprocedure('public.invalidate_wise_final_balance(uuid,text,text,text,text,text,numeric,timestamptz,text,uuid)') IS NOT NULL
+               OR to_regprocedure('public.accepted_final_balance_due(public.deals)') IS NOT NULL
+               OR to_regprocedure('public.record_courier_delivery_transition(uuid,jsonb,text,text,text,jsonb)') IS NULL
             THEN RAISE EXCEPTION 'unexpected restored checkout baseline'; END IF;
           END $check$;
           SQL
@@ -285,7 +293,11 @@ jobs:
               'public.accept_client_quote_offer(uuid,uuid,jsonb)',
               'public.issue_accepted_retainer_instruction(uuid,timestamp with time zone,numeric,text,text,text)',
               'public.read_automatic_quote_policy(uuid)',
-              'public.persist_automatic_quote(uuid,uuid,jsonb)'
+              'public.persist_automatic_quote(uuid,uuid,jsonb)',
+              'public.issue_final_balance_instruction(uuid,uuid,numeric,text,text,text,text)',
+              'public.confirm_wise_final_balance_from_provider_notification(uuid,text,text,numeric,numeric,numeric,text,timestamptz,text,text)',
+              'public.invalidate_wise_final_balance(uuid,text,text,text,text,text,numeric,timestamptz,text,uuid)',
+              'public.record_courier_delivery_transition(uuid,jsonb,text,text,text,jsonb)'
             ] LOOP
               fn := to_regprocedure(sig);
               IF fn IS NULL OR NOT has_function_privilege('service_role',fn,'EXECUTE')
@@ -297,6 +309,7 @@ jobs:
               'public.consume_review_intake_lease(text,text,uuid)',
               'public.persist_review_intake_receipt_unleased(text,text,jsonb,jsonb)',
               'public.current_client_quote_snapshot(uuid)',
+              'public.accepted_final_balance_due(public.deals)',
               'public.issue_approved_retainer_instruction(uuid,timestamp with time zone,numeric,text,text,text)'
             ] LOOP
               fn := to_regprocedure(sig);
@@ -307,12 +320,12 @@ jobs:
             END LOOP;
           END $check$;
           SQL
-          # The seven migrations are schema-only; existing data counts must stay identical.
+          # The ten migrations are schema-only; existing data counts must stay identical.
           # Match the original count query's tab-separated output.
           docker run --rm --network host -v "$DRILL:/work" -e DB_URL="$RESTORE_DB_URL" postgres:17 sh -ec 'psql "$DB_URL" -X -v ON_ERROR_STOP=1 -At -F "$(printf "\t")" -f /work/count.sql' > "$DRILL/checkout-counts.tsv" 2> "$DRILL/checkout-counts.err"
           cd "$GITHUB_WORKSPACE"
           python3 scripts/backups/restore_drill.py compare "$DRILL/expected.json" "$DRILL/checkout-counts.tsv" "$DRILL/checkout-fidelity.json"
-          printf '## Checkout migration rehearsal\n\n- Archive: %s\n- Ciphertext SHA-256: %s\n- Source commit: %s\n- Seven pinned migrations: PASS\n- Selected RPC grants: PASS\n- Restored row counts: PASS\n- Production contacted: no\n' "$STAMP" "$ARCHIVE_SHA256" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Checkout migration rehearsal\n\n- Archive: %s\n- Ciphertext SHA-256: %s\n- Source commit: %s\n- Ten pinned migrations: PASS\n- Selected RPC grants: PASS\n- Restored row counts: PASS\n- Production contacted: no\n' "$STAMP" "$ARCHIVE_SHA256" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "CHECKOUT_MIGRATION_REHEARSAL: PASS"
       - name: Record recovery evidence
         shell: bash
