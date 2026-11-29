@@ -11,6 +11,11 @@ on:
         description: "Backup timestamp folder (e.g. 20261114T190000Z). Empty = newest."
         required: false
         default: ""
+      rehearse_checkout:
+        description: "Rehearse the seven pinned checkout migrations on archive 20261129T000602Z only"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -220,6 +225,95 @@ jobs:
               for f in failures: print("::error::" + f)
               raise SystemExit(1)
           PYTHON
+      - name: Rehearse exact checkout migration set on restored local database
+        if: inputs.rehearse_checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          [[ "$STAMP" == "$BACKUP_STAMP_INPUT" && "$STAMP" == "20261129T000602Z" ]] || { echo "::error::Exact reviewed archive required"; exit 1; }
+          set -a; . "$DRILL/target.env"; set +a
+          [[ "$RESTORE_DB_URL" =~ ^postgresql://supabase_admin:[^@/]+@127\.0\.0\.1:[0-9]+/postgres$ ]] || { echo "::error::Target is not the disposable restore superuser database"; exit 1; }
+          # All inputs are pinned; never load a migration from an unreviewed branch or URL.
+          cd "$GITHUB_WORKSPACE/supabase/migrations"
+          cat > "$DRILL/checkout.sha256" <<'HASHES'
+          0b25bf3a852492fd1025779da98757f5e295850ff9a0fb6d6add835459d0efe1  20261127225503_persist_review_intake_receipt.sql
+          a629d5a92223983822b6a9849d6c23970d6ad262621b81659d5a7c11fb96f70e  20261128044258_fence_abandoned_review_intake.sql
+          220bbb07b2a2a6528efbf7114cac3aa2c0d9e4bc7cf18449d32fabb254c0534e  20261128045056_atomic_approved_retainer_instruction.sql
+          adc48c0b6350f50ab346604b1b36c0a0ce572b8f4e37d44b35f27695d666f88e  20261128144713_durable_client_quote_acceptance.sql
+          49d0c9525eeffb85af05c02f9dc18a8e733054c57dc50c545bf414e3dcb6f1da  20261128151331_quote_acceptance_terms_supersession.sql
+          49c61b87750254a4b0c998c452e86859ce136569c607dabb9d8a820d66691f03  20261128152303_approved_automatic_quote_policy.sql
+          e601bb361de325c74f107a669782005dd676342d7bf12025ecb57f8a54349fef  20261128153224_persist_policy_authorized_quote.sql
+          HASHES
+          sha256sum --strict -c "$DRILL/checkout.sha256"
+          # Use the existing disposable PostgreSQL client, not the hosted connector.
+          local_sql() {
+            docker run --rm -i --network host -e DB_URL="$RESTORE_DB_URL" postgres:17 sh -ec 'psql "$DB_URL" -X -v ON_ERROR_STOP=1 -Atq'
+          }
+          local_sql > "$DRILL/checkout-preflight.out" 2> "$DRILL/checkout-preflight.err" <<'SQL'
+          DO $check$
+          BEGIN
+            IF to_regclass('public.intake_submission_idempotency') IS NULL
+               OR to_regclass('public.deals') IS NULL
+               OR to_regclass('public.matter_evidence_ledger') IS NULL
+               OR to_regprocedure('public.lookup_intake_submission(text,text)') IS NULL
+               OR to_regprocedure('public.complete_intake_submission(text,text,integer,jsonb,text)') IS NULL
+               OR to_regprocedure('public.persist_review_intake_receipt(text,text,jsonb,jsonb)') IS NOT NULL
+               OR to_regprocedure('public.claim_fenced_review_intake(text,text,uuid)') IS NOT NULL
+               OR to_regprocedure('public.issue_approved_retainer_instruction(uuid,timestamp with time zone,numeric,text,text,text)') IS NOT NULL
+               OR to_regprocedure('public.accept_client_quote_offer(uuid,uuid,jsonb)') IS NOT NULL
+               OR to_regprocedure('public.persist_automatic_quote(uuid,uuid,jsonb)') IS NOT NULL
+            THEN RAISE EXCEPTION 'unexpected restored checkout baseline'; END IF;
+          END $check$;
+          SQL
+          while read -r digest filename; do
+            if ! local_sql < "$filename" > "$DRILL/checkout-migration.out" 2> "$DRILL/checkout-migration.err"; then
+              echo "::error::Isolated migration failed: $filename (SQL diagnostics retained only in disposable runner)"
+              exit 1
+            fi
+            echo "ISOLATED MIGRATION PASS: $filename"
+          done < "$DRILL/checkout.sha256"
+          local_sql > "$DRILL/checkout-grants.out" 2> "$DRILL/checkout-grants.err" <<'SQL'
+          DO $check$
+          DECLARE sig text; fn regprocedure;
+          BEGIN
+            FOREACH sig IN ARRAY ARRAY[
+              'public.claim_fenced_review_intake(text,text,uuid)',
+              'public.persist_fenced_review_intake(text,text,uuid,jsonb,jsonb)',
+              'public.complete_fenced_review_intake(text,text,uuid,integer,jsonb)',
+              'public.read_client_quote_offer(uuid,uuid)',
+              'public.accept_client_quote_offer(uuid,uuid,jsonb)',
+              'public.issue_accepted_retainer_instruction(uuid,timestamp with time zone,numeric,text,text,text)',
+              'public.read_automatic_quote_policy(uuid)',
+              'public.persist_automatic_quote(uuid,uuid,jsonb)'
+            ] LOOP
+              fn := to_regprocedure(sig);
+              IF fn IS NULL OR NOT has_function_privilege('service_role',fn,'EXECUTE')
+                 OR has_function_privilege('anon',fn,'EXECUTE')
+                 OR has_function_privilege('authenticated',fn,'EXECUTE')
+              THEN RAISE EXCEPTION 'unexpected public RPC grant: %',sig; END IF;
+            END LOOP;
+            FOREACH sig IN ARRAY ARRAY[
+              'public.consume_review_intake_lease(text,text,uuid)',
+              'public.persist_review_intake_receipt_unleased(text,text,jsonb,jsonb)',
+              'public.current_client_quote_snapshot(uuid)',
+              'public.issue_approved_retainer_instruction(uuid,timestamp with time zone,numeric,text,text,text)'
+            ] LOOP
+              fn := to_regprocedure(sig);
+              IF fn IS NULL OR has_function_privilege('service_role',fn,'EXECUTE')
+                 OR has_function_privilege('anon',fn,'EXECUTE')
+                 OR has_function_privilege('authenticated',fn,'EXECUTE')
+              THEN RAISE EXCEPTION 'unexpected internal RPC grant: %',sig; END IF;
+            END LOOP;
+          END $check$;
+          SQL
+          # The seven migrations are schema-only; existing data counts must stay identical.
+          # Match the original count query's tab-separated output.
+          docker run --rm --network host -v "$DRILL:/work" -e DB_URL="$RESTORE_DB_URL" postgres:17 sh -ec 'psql "$DB_URL" -X -v ON_ERROR_STOP=1 -At -F "$(printf "\t")" -f /work/count.sql' > "$DRILL/checkout-counts.tsv" 2> "$DRILL/checkout-counts.err"
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/backups/restore_drill.py compare "$DRILL/expected.json" "$DRILL/checkout-counts.tsv" "$DRILL/checkout-fidelity.json"
+          printf '## Checkout migration rehearsal\n\n- Archive: %s\n- Ciphertext SHA-256: %s\n- Source commit: %s\n- Seven pinned migrations: PASS\n- Selected RPC grants: PASS\n- Restored row counts: PASS\n- Production contacted: no\n' "$STAMP" "$ARCHIVE_SHA256" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "CHECKOUT_MIGRATION_REHEARSAL: PASS"
       - name: Record recovery evidence
         shell: bash
         run: |
