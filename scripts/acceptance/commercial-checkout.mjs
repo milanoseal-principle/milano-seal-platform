@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 
 const surface = "client_quote_acceptance";
 const cents = value => Math.round(Number(value) * 100);
@@ -33,7 +34,6 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
 
   try {
     const founder = await login("founder");
-    const reviewer = await login("administrator");
     const operator = await login("operator");
     const client = await login("client");
 
@@ -73,7 +73,7 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     };
     const reviewPath = `/api/dashboard/matters/${matterId}/execution-review`;
     assert.equal((await post(client, reviewPath, body)).status(), 403);
-    const review = await json(await post(reviewer, reviewPath, body), "execution review");
+    const review = await json(await post(operator, reviewPath, body), "execution review");
     assert.ok(review.evidence_id);
     const { execution_truth } = await matter("execution_truth");
     assert.ok(execution_truth.review_confirmed_by);
@@ -117,7 +117,43 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(obligations.error, null);
     assert.deepEqual(obligations.data.map(row => [row.wise_reference, cents(row.payment_amount)]), [[instruction.reference, cents(quote.invoice_retainer)]]);
     assert.equal((await matter("payment_confirmed")).payment_confirmed, false);
+    const schedulePath = `/api/deals/${matterId}/schedule`;
+    const schedule = () => post(operator, schedulePath, { scheduled_at: new Date(Date.now() + 86400_000).toISOString() });
+    const unpaidSchedule = await schedule();
+    assert.equal(unpaidSchedule.status(), 402);
+    assert.equal((await unpaidSchedule.json()).error, "PAYMENT_REQUIRED");
     evidence.commercialStage = "retainer-replay-verified";
+
+    const observationPath = "/api/portal/me/payment-observation";
+    const observationData = { deal_id: matterId };
+    const handoff = await client.patch(origin + observationPath, { data: observationData });
+    assert.ok((await json(handoff, "record Wise handoff")).handoff.evidenceId);
+    await json(await post(client, observationPath, observationData), "record client submission");
+    assert.equal((await schedule()).status(), 402);
+
+    evidence.commercialStage = "synthetic-retainer-settlement";
+    // The runner admits only the disposable local stack. Use the canonical
+    // provider-verification RPC with synthetic evidence and no outbound request.
+    const settlement = {
+      p_deal_id: matterId, p_payment_reference: instruction.reference, p_provider_resource_id: randomUUID(),
+      p_gross_amount: Number(instruction.amount), p_net_amount: Number(instruction.amount), p_fee_amount: 0,
+      p_currency: offer.currency, p_settled_at: new Date().toISOString(),
+      p_evidence_locator: "acceptance:synthetic-retainer", p_actor: "isolated-acceptance",
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await admin.rpc("confirm_wise_payment_from_provider_notification", settlement);
+      assert.equal(result.error, null);
+    }
+    const collected = await admin.from("wise_provider_settlement_evidence").select("gross_amount").eq("deal_id", matterId);
+    assert.equal(collected.error, null);
+    assert.deepEqual(collected.data.map(row => cents(row.gross_amount)), [cents(quote.invoice_retainer)]);
+    const paid = await matter("payment_confirmed,amount_paid,invoice_balance");
+    assert.equal(paid.payment_confirmed, true);
+    assert.equal(cents(paid.amount_paid), cents(quote.invoice_retainer));
+    assert.equal(cents(paid.invoice_balance), cents(quote.invoice_balance));
+    await json(await schedule(), "schedule after verified settlement");
+    assert.equal((await matter("status")).status, "scheduled");
+    evidence.commercialStage = "synthetic-retainer-and-scheduling-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }

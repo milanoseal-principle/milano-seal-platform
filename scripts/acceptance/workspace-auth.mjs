@@ -11,7 +11,7 @@ import { createClient } from "@supabase/supabase-js";
 const workspaces = [
   ["founder", "founder", "/dashboard/founder", "/dashboard/founder", "/portal/invoice"],
   ["administrator", "admin", "/dashboard/admin", "/dashboard/admin", "/portal/invoice"],
-  ["operator", "operator", "/dashboard", "/dashboard", "/portal/invoice"],
+  ["operator", "execution_coordinator", "/dashboard", "/dashboard", "/portal/invoice"],
   ["alliance-management", "admin", "/dashboard/admin", "/dashboard/alliance/accounts", "/portal/invoice"],
   ["alliance-partner", "alliance_partner", "/alliance/dashboard", "/alliance/dashboard", "/dashboard/admin"],
   ["va-management", "va_manager", "/va/dashboard", "/va/dashboard", "/dashboard/admin"],
@@ -156,7 +156,7 @@ try {
     });
     assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
     users.push(created.data.user.id);
-    if (["founder", "administrator", "operator", "client"].includes(label)) credentials.set(label, { email, password });
+    if (["founder", "operator", "client"].includes(label)) credentials.set(label, { email, password });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
