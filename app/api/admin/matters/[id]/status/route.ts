@@ -169,8 +169,9 @@ export async function POST(
   const now = new Date().toISOString();
   const timestamps: Partial<Record<MatterStatus, Record<string, string>>> = {
     apostille_processing: { apostille_at: now },
-    in_transit: { shipped_at: now, delivery_at: now },
-    delivered: { delivered_at: now },
+    in_transit: { shipped_at: now },
+    // The courier authority owns delivery_timestamp. Advancing lifecycle
+    // status must preserve the recorded evidence timestamp.
     completed: { completed_at: now },
   };
 
