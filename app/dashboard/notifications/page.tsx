@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
+import { NotificationActions } from "./NotificationActions";
 import { requireDashboardAccess } from "@/lib/dashboardAuth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -254,6 +255,14 @@ export default async function OperatorNotificationsPage({
                         ))}
                       </dl>
                     </details>
+                    {row.provider === "resend" && row.channel === "email" && (
+                      <NotificationActions id={row.id}
+                        refresh={Boolean(row.provider_message_id)}
+                        reconcile={row.delivery_status === "unknown" && !row.provider_message_id}
+                        retry={row.template_id === "canonical_matter_lifecycle_v1" && row.delivery_status === "failed"
+                          && row.error_classification === "provider_rejected" && !row.provider_message_id
+                          && row.delivery_attempts !== null && row.delivery_attempts < 3} />
+                    )}
                     {row.error_message ? <p className="mt-2 text-xs leading-5 text-red-300/80">Provider error: {row.error_message}</p> : null}
                     <div className="mt-4 rounded-xl border border-white/[0.055] bg-black/20 p-3">
                       <p className="font-mono text-[8px] uppercase tracking-[0.14em] text-white/25">Action Required / Next Expected Event</p>
