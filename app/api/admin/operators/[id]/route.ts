@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { persistEligibilityCheck } from "@/lib/alliance/operatorEligibilityGate";
+import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
 
 export const runtime = "nodejs";
 
@@ -8,6 +9,9 @@ type Params = { params: Promise<{ id: string }> };
 
 // GET /api/admin/operators/[id] — operator profile + toolbelt + compliance + eligibility
 export async function GET(_req: NextRequest, { params }: Params) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const { id } = await params;
   const admin = createAdminClient();
 
@@ -35,6 +39,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
 // PATCH /api/admin/operators/[id] — update operator fields (admin-gated)
 export async function PATCH(req: NextRequest, { params }: Params) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const { id } = await params;
   const admin = createAdminClient();
 

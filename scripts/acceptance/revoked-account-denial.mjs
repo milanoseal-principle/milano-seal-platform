@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 
 const WRITABLE_TABLES = [
   "deals", "matter_events", "matter_evidence_ledger", "activity_logs", "discount_codes",
+  "operator_profiles", "operator_compliance_status", "operator_availability_log",
   "partner_messages", "partner_certifications", "notary_applications", "sops", "sop_versions",
   "va_tasks", "va_task_events",
 ];
@@ -46,6 +47,13 @@ export async function exerciseRevokedAccountDenial({ browser, origin, admin, mat
     ["courier-rates", "POST", "/api/courier/rates", { matter_id: matterId, from: {}, to: {}, parcel: {} }],
     ["notary-credentials", "PATCH", "/api/notary/credentials", { id: fakeId, status: "approved" }],
     ["revenue-intelligence", "GET", "/api/revenue/intelligence", null],
+    // Proxy-only before this change: the proxy denies disabled accounts but not banned ones.
+    ["operator-create", "POST", "/api/admin/operators", { full_name: "Revoked Probe", email: `probe.${namespace}@example.invalid` }],
+    ["operator-eligibility", "POST", `/api/admin/operators/${fakeId}/eligibility`, {}],
+    ["commissions", "POST", "/api/admin/commissions", { operator_id: fakeId, amount: 1 }],
+    ["scoring", "POST", "/api/admin/scoring", { deal_id: matterId }],
+    ["counsel-operator", "GET", "/api/admin/counsel", null],
+    ["wise-payments", "GET", "/api/admin/wise/payments", null],
   ];
   const send = (session, [, method, path, data]) => method === "GET"
     ? session.get(origin + path, { maxRedirects: 0 })

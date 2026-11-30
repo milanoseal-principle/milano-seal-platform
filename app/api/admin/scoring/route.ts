@@ -3,10 +3,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { scoreDeal, scoreAllDeals } from "@/lib/scoringEngine";
 import { isOpenStage } from "@/lib/stateMachine";
 import { serializeDealMS } from "@/lib/milanoSerialize";
+import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const body = await req.json().catch(() => ({}));
 
   if (!body.deal_id) {
@@ -33,6 +37,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET() {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const supabase = createAdminClient();
   const { data } = await supabase
     .from("deals")

@@ -13,6 +13,7 @@ import {
   type OperationalMatterSourceRow,
 } from "@/lib/matter/canonicalOperationalRead";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -165,6 +166,9 @@ function phaseForState(state: MatterState | null): string {
 }
 
 export async function GET() {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("deals")

@@ -2,10 +2,14 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isClosedWon, isOpenStage } from "@/lib/stateMachine";
 import { serializeDealMS } from "@/lib/milanoSerialize";
+import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
 
 export const runtime = "nodejs";
 
 export async function GET() {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const supabase = createAdminClient();
   const { data } = await supabase.from("deals").select("*");
 

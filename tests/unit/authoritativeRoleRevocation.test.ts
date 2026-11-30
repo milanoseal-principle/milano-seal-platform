@@ -28,6 +28,13 @@ test('lookup errors and outages fail closed; successful current roles remain ava
   assert.equal(await resolveServerRole({ ...session, app_metadata: { disabled: true } }, result(session)), '');
 });
 
+test('no API route or portal guard uses the session-only readAppRole for authorization', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const hits = execFileSync('git', ['grep', '-l', 'readAppRole(', '--', 'app', 'lib'], { encoding: 'utf8' }).split('\n').filter(Boolean)
+    .filter(file => file !== 'lib/auth/server-role.ts');
+  assert.deepEqual(hits, []);
+});
+
 test('API routes resolve authorization roles authoritatively, never from session metadata alone', async () => {
   const { readdirSync, readFileSync, statSync } = await import('node:fs');
   const { join } = await import('node:path');
@@ -54,4 +61,27 @@ test('API routes resolve authorization roles authoritatively, never from session
     return /\b(?:user|operator)\??\.app_metadata\??\.role\b/.test(source);
   });
   assert.deepEqual(offenders, [], 'use resolveServerRole(user) so disabled and banned accounts are denied');
+});
+
+test('every /api/admin handler authorizes in-route (the proxy alone does not deny banned accounts)', async () => {
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (name === 'route.ts') files.push(path);
+    }
+  };
+  walk(join('app', 'api', 'admin'));
+  // Shared guards that resolve the role authoritatively (resolveServerRole underneath).
+  const guard = /requireOperatorApiAccess\(|resolveServerRole\(|certificationActor\(|requireDashboardAccess\(|requireBindingAdmin\(|requireSeoControlApiAccess\(|authorize\(/;
+  // Permanently disabled or retired endpoints that authorize nothing and never mutate.
+  const inert = new Set([
+    join('app', 'api', 'admin', 'matters', '[id]', 'confirm-payment', 'route.ts'),
+    join('app', 'api', 'admin', 'discounts', 'comp-clear', 'route.ts'),
+  ]);
+  const unguarded = files.filter(file => !inert.has(file) && !guard.test(readFileSync(file, 'utf8')));
+  assert.deepEqual(unguarded, []);
 });
