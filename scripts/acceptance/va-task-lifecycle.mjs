@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
-export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId, credentials, accountIds, evidence }) {
+export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId, credentials, accountIds, evidence, users }) {
   const contexts = [];
   const login = async label => {
     const context = await browser.newContext();
@@ -78,6 +78,100 @@ export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId
       const denied = (await post(va, path, body)).status();
       assert.ok([401, 403].includes(denied), `VA financial mutation denied: ${path} → ${denied}`);
     }
+
+    evidence.vaTaskStage = "supervised-work";
+    const vaSecondId = accountIds.get("va-management");
+    assert.ok(vaSecondId);
+    const workAssigned = await post(founderAdmin, "/api/dashboard/va/tasks/assign", { ...assignBody, task_type: "document_correction_required" });
+    assert.equal(workAssigned.status(), 200);
+    const workId = (await workAssigned.json()).task_id;
+    const { data: evidenceFile, error: fileError } = await admin.from("files")
+      .insert({ deal_id: matterId, filename: "synthetic-va-evidence.pdf", uploaded_by: "acceptance" }).select("id").single();
+    assert.equal(fileError, null);
+    const work = (session, body) => post(session, `/api/va/tasks/${workId}/work`, body);
+    const review = (session, body) => post(session, `/api/va/tasks/${workId}/review`, body);
+    assert.equal((await va.post(origin + `/api/va/tasks/${workId}/work`, { headers: { origin: "https://attacker.example" }, data: { action: "accept" } })).status(), 403, "cross-origin work denied");
+    assert.equal((await work(vaManager, { action: "accept" })).status(), 403, "unassigned VA cannot accept");
+
+    // Rendered VA workspace: accept, then log progress, through the actual buttons, at 390px.
+    const vaContext = contexts[1];
+    const vaPage = await vaContext.newPage();
+    await vaPage.setViewportSize({ width: 390, height: 844 });
+    const opened = await vaPage.goto(origin + "/va/tasks", { waitUntil: "domcontentloaded" });
+    assert.equal(opened?.status(), 200);
+    const accept = vaPage.getByRole("button", { name: "ACCEPT", exact: true });
+    await accept.first().waitFor({ state: "visible", timeout: 90000 });
+    const [accepted] = await Promise.all([
+      vaPage.waitForResponse(r => r.url().endsWith(`/api/va/tasks/${workId}/work`) && r.request().method() === "POST"),
+      accept.first().click(),
+    ]);
+    assert.equal(accepted.status(), 200);
+    await vaPage.getByText("In progress", { exact: true }).first().waitFor({ state: "visible", timeout: 90000 });
+    await vaPage.getByRole("textbox", { name: "Work note" }).fill("Synthetic progress: verified page 1");
+    const [logged] = await Promise.all([
+      vaPage.waitForResponse(r => r.url().endsWith(`/api/va/tasks/${workId}/work`) && r.request().method() === "POST"),
+      vaPage.getByRole("button", { name: "LOG PROGRESS", exact: true }).click(),
+    ]);
+    assert.equal(logged.status(), 200);
+    await vaPage.reload({ waitUntil: "domcontentloaded" });
+    await vaPage.getByText("In progress", { exact: true }).first().waitFor({ state: "visible", timeout: 90000 });
+    const overflow = await vaPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 1, "VA task queue has no horizontal overflow at 390px");
+    await vaPage.close();
+
+    assert.equal((await work(va, { action: "submit_review", note: "Ready", evidence_file_id: randomUUID() })).status(), 400, "unknown evidence rejected");
+    assert.equal((await work(va, { action: "submit_review", note: "Ready for review", evidence_file_id: evidenceFile.id })).status(), 200);
+    assert.equal((await task(workId)).status, "review");
+    assert.equal((await review(va, { action: "approve" })).status(), 403, "VA cannot approve own work");
+    assert.equal((await review(client, { action: "approve" })).status(), 403, "client cannot review");
+    assert.equal((await review(vaManager, { action: "request_correction", note: "" })).status(), 400, "correction needs a note");
+    assert.equal((await review(vaManager, { action: "request_correction", note: "Synthetic: re-check page 2" })).status(), 200);
+    assert.equal((await task(workId)).status, "in_progress");
+    assert.equal((await work(va, { action: "submit_review", note: "Corrected page 2" })).status(), 200);
+    assert.equal((await review(vaManager, { action: "approve", note: "Approved" })).status(), 200);
+    assert.equal((await task(workId)).status, "completed");
+    assert.equal((await review(vaManager, { action: "approve" })).status(), 409, "approval is not replayed");
+    const workEvents = await events(workId);
+    for (const type of ["VA_TASK_ACCEPTED", "VA_TASK_PROGRESS", "VA_TASK_SUBMITTED_FOR_REVIEW", "VA_TASK_CORRECTION_REQUESTED", "VA_TASK_REVIEW_APPROVED"]) {
+      assert.ok(workEvents.includes(type), type);
+    }
+
+    evidence.vaTaskStage = "reassignment";
+    const moveAssigned = await post(founderAdmin, "/api/dashboard/va/tasks/assign", { ...assignBody, task_type: "courier_confirmation" });
+    const moveId = (await moveAssigned.json()).task_id;
+    assert.equal((await post(founderAdmin, `/api/va/tasks/${moveId}/review`, { action: "reassign", note: "rebalance", assigned_to: accountIds.get("client") })).status(), 400, "cannot reassign to a non-VA");
+    const otherVa = await admin.auth.admin.createUser({ email: `va-second.${randomUUID()}@example.invalid`, password: randomUUID(), email_confirm: true, app_metadata: { role: "virtual_assistant" } });
+    assert.ok(otherVa.data.user?.id);
+    users.push(otherVa.data.user.id);
+    accountIds.set("va-second", otherVa.data.user.id);
+    assert.equal((await post(founderAdmin, `/api/va/tasks/${moveId}/review`, { action: "reassign", note: "Synthetic workload rebalance", assigned_to: otherVa.data.user.id })).status(), 200);
+    assert.equal((await task(moveId)).assigned_to, otherVa.data.user.id);
+    assert.equal((await post(va, `/api/va/tasks/${moveId}/work`, { action: "accept" })).status(), 403, "previous assignee lost access");
+
+    evidence.vaTaskStage = "va-authority-denial";
+    const protectedActions = [
+      ["statutory-evidence", `/api/dashboard/ron/sessions/${randomUUID()}/statutory-evidence`, {}],
+      ["release", `/api/deals/${matterId}/release`, {}],
+      ["matter-close", "/api/admin/close", { deal_id: matterId }],
+      ["pricing-override", "/api/admin/founder-pricing-override", { deal_id: matterId }],
+      ["wise-settlement", "/api/admin/wise/reconciliation-exceptions", { matterId, paymentReference: "x", providerResourceId: "x", currency: "USD", evidenceLocator: "x", settledAt: new Date().toISOString(), grossAmount: 1, netAmount: 1, feeAmount: 0 }],
+      ["financial-clearance-review", "/api/admin/wise/reconciliation-exceptions", { action: "review_final_balance", eventId: randomUUID(), disposition: "reviewed", notes: "x" }],
+    ];
+    const matterBefore = await admin.from("deals").select("status,is_paid_and_released,payment_confirmed,quote_approved_at").eq("id", matterId).single();
+    for (const [family, path, body] of protectedActions) {
+      const status = (await post(va, path, body)).status();
+      assert.ok([401, 403].includes(status), `VA ${family} denied (got ${status})`);
+    }
+    const matterAfter = await admin.from("deals").select("status,is_paid_and_released,payment_confirmed,quote_approved_at").eq("id", matterId).single();
+    assert.deepEqual(matterAfter.data, matterBefore.data, "VA protected-action attempts changed nothing");
+    evidence.vaSupervisedLifecycle = {
+      renderedWorkspace: "accept + log progress via /va/tasks buttons at 390px, reload persisted, no overflow",
+      transitions: ["pending", "in_progress", "review", "in_progress (correction)", "review", "completed"],
+      evidenceScope: "same-Matter file accepted, unknown file rejected",
+      separationOfDuties: true, correctionNoteRequired: true, approvalReplayConflict: true,
+      reassignment: "to eligible VA only; previous assignee denied",
+      authorityDenied: protectedActions.map(action => action[0]),
+    };
 
     evidence.vaTaskStage = "disabled-account";
     const second = await post(founderAdmin, "/api/dashboard/va/tasks/assign", { ...assignBody, task_type: "client_follow_up" });

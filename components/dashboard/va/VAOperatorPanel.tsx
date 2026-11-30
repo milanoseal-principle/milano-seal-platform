@@ -117,6 +117,31 @@ export function VAOperatorPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState(false);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  async function review(id: string, action: "approve" | "request_correction") {
+    setReviewing(id);
+    setReviewError(null);
+    try {
+      const res = await fetch(`/api/va/tasks/${id}/review`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, note: reviewNotes[id] ?? "" }),
+      });
+      if (!res.ok) {
+        setReviewError(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "Review could not be recorded.");
+      } else {
+        setReviewNotes((current) => ({ ...current, [id]: "" }));
+      }
+      await refetch();
+    } catch {
+      setReviewError("Network error. Please try again.");
+    } finally {
+      setReviewing(null);
+    }
+  }
 
   const tasks = data?.tasks ?? [];
 
@@ -278,6 +303,11 @@ export function VAOperatorPanel() {
             </motion.div>
           ) : (
             <div className="overflow-x-auto">
+              {reviewError && (
+                <p role="alert" className="px-4 pt-3 text-[11px]" style={{ color: "rgba(240,179,164,0.9)" }}>
+                  {reviewError}
+                </p>
+              )}
               <table className="w-full" style={{ borderCollapse: "collapse" }}>
                 <thead>
                   <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
@@ -288,6 +318,7 @@ export function VAOperatorPanel() {
                       "Status",
                       "Assigned To",
                       "Due",
+                      "Review",
                     ].map((h) => (
                       <th
                         key={h}
@@ -372,6 +403,43 @@ export function VAOperatorPanel() {
                           }}
                         >
                           {task.due_at ? relativeTime(task.due_at) : "—"}
+                        </td>
+                        <td className="px-4 py-2.5" style={{ minWidth: 220 }}>
+                          {task.status === "review" ? (
+                            <div className="flex flex-col gap-1.5">
+                              <input
+                                aria-label={`Review note for ${task.task_type.replace(/_/g, " ")}`}
+                                value={reviewNotes[task.id] ?? ""}
+                                onChange={(event) => setReviewNotes((current) => ({ ...current, [task.id]: event.target.value }))}
+                                maxLength={1000}
+                                placeholder="Review note (required for correction)"
+                                className="w-full rounded-sm bg-black/40 px-2 py-1 text-[11px] text-white"
+                                style={{ border: "1px solid rgba(255,255,255,0.08)" }}
+                              />
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void review(task.id, "approve")}
+                                  disabled={reviewing === task.id}
+                                  className="min-h-9 rounded-sm px-2 text-[9px] font-mono tracking-wider disabled:opacity-40"
+                                  style={{ background: "rgba(16,185,129,0.08)", color: "rgba(110,231,183,0.85)", border: "1px solid rgba(16,185,129,0.15)" }}
+                                >
+                                  APPROVE
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void review(task.id, "request_correction")}
+                                  disabled={reviewing === task.id || !(reviewNotes[task.id] ?? "").trim()}
+                                  className="min-h-9 rounded-sm px-2 text-[9px] font-mono tracking-wider disabled:opacity-40"
+                                  style={{ background: "rgba(251,146,60,0.08)", color: "rgba(251,146,60,0.85)", border: "1px solid rgba(251,146,60,0.15)" }}
+                                >
+                                  REQUEST CORRECTION
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="font-mono text-[9px]" style={{ color: "rgba(255,255,255,0.2)" }}>—</span>
+                          )}
                         </td>
                       </motion.tr>
                     ))}

@@ -8,18 +8,26 @@ import { ClipboardList, CheckCircle2, AlertTriangle, Clock } from "lucide-react"
 const EASE = [0.16, 1, 0.3, 1] as const;
 const URGENT_EASE = [0.10, 0.9, 0.2, 1] as const;
 
+// Mirrors the columns /api/va/tasks selects from public.va_tasks.
 interface VATask {
   id: string;
-  deal_id: string | null;
+  matter_id: string | null;
   task_type: string;
-  priority: string;
+  urgency: string;
   status: string;
   assigned_to: string;
   due_at: string | null;
-  notes: string | null;
+  notes_public: string | null;
+  next_action: string | null;
   created_at: string;
-  updated_at: string;
 }
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: "Assigned · accept to start",
+  in_progress: "In progress",
+  review: "Submitted · awaiting supervisor review",
+  escalated: "Escalated",
+};
 
 interface TasksResponse {
   tasks: VATask[];
@@ -50,6 +58,8 @@ export function VATaskQueue() {
   // A refused or failed action must never look like success.
   const [actionError, setActionError] = useState<string | null>(null);
   const [escalating, setEscalating] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   const tasks = data?.tasks ?? [];
 
@@ -62,6 +72,26 @@ export function VATaskQueue() {
       await refetch();
     } finally {
       setCompleting(null);
+    }
+  }
+
+  async function handleWork(id: string, action: "accept" | "progress" | "submit_review") {
+    setWorking(id);
+    try {
+      setActionError(null);
+      const res = await fetch(`/api/va/tasks/${id}/work`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, note: notes[id] ?? "" }),
+      });
+      if (!res.ok) {
+        setActionError(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "Task could not be updated.");
+      } else if (action !== "accept") {
+        setNotes((current) => ({ ...current, [id]: "" }));
+      }
+      await refetch();
+    } finally {
+      setWorking(null);
     }
   }
 
@@ -175,7 +205,7 @@ export function VATaskQueue() {
         ) : (
           <AnimatePresence mode="popLayout">
             {tasks.map((task, i) => {
-              const priority = PRIORITY_CONFIG[task.priority] ??
+              const priority = PRIORITY_CONFIG[task.urgency] ??
                 PRIORITY_CONFIG.medium;
               const isOverdue =
                 task.due_at && new Date(task.due_at) < new Date();
@@ -237,24 +267,76 @@ export function VATaskQueue() {
                     >
                       {task.task_type}
                     </p>
-                    {task.deal_id && (
+                    <p className="text-[9px] font-mono mt-0.5" style={{ color: "rgba(212,175,55,0.55)" }}>
+                      {STATUS_LABEL[task.status] ?? task.status}
+                    </p>
+                    {task.matter_id && (
                       <p
                         className="text-[9px] font-mono mt-0.5 truncate"
                         style={{ color: "rgba(255,255,255,0.2)" }}
                       >
-                        {task.deal_id}
+                        {task.matter_id}
                       </p>
                     )}
-                    {task.notes && (
+                    {task.notes_public && (
                       <p
                         className="text-[10px] mt-1 line-clamp-2"
                         style={{ color: "rgba(255,255,255,0.35)" }}
                       >
-                        {task.notes}
+                        {task.notes_public}
                       </p>
+                    )}
+                    {task.next_action && (
+                      <p className="text-[10px] mt-1" style={{ color: "rgba(255,255,255,0.5)" }}>
+                        Next: {task.next_action}
+                      </p>
+                    )}
+                    {task.status === "in_progress" && (
+                      <label className="mt-2 block text-[10px]" style={{ color: "rgba(255,255,255,0.45)" }}>
+                        Work note
+                        <textarea
+                          value={notes[task.id] ?? ""}
+                          onChange={(event) => setNotes((current) => ({ ...current, [task.id]: event.target.value }))}
+                          maxLength={1000}
+                          rows={2}
+                          className="mt-1 w-full rounded-sm bg-black/40 p-2 text-xs text-white"
+                          style={{ border: "1px solid rgba(255,255,255,0.08)" }}
+                        />
+                      </label>
                     )}
                   </div>
                   <div className="flex flex-col gap-1.5 flex-shrink-0">
+                    {task.status === "pending" && (
+                      <button
+                        onClick={() => handleWork(task.id, "accept")}
+                        disabled={working === task.id}
+                        className="min-h-9 px-2.5 py-1 rounded-sm text-[9px] font-mono tracking-wider transition-opacity disabled:opacity-40"
+                        style={{ background: "rgba(16,185,129,0.08)", color: "rgba(110,231,183,0.8)", border: "1px solid rgba(16,185,129,0.15)" }}
+                      >
+                        {working === task.id ? "..." : "ACCEPT"}
+                      </button>
+                    )}
+                    {task.status === "in_progress" && (
+                      <>
+                        <button
+                          onClick={() => handleWork(task.id, "progress")}
+                          disabled={working === task.id || !(notes[task.id] ?? "").trim()}
+                          className="min-h-9 px-2.5 py-1 rounded-sm text-[9px] font-mono tracking-wider transition-opacity disabled:opacity-40"
+                          style={{ background: "rgba(255,255,255,0.04)", color: "rgba(255,255,255,0.6)", border: "1px solid rgba(255,255,255,0.1)" }}
+                        >
+                          LOG PROGRESS
+                        </button>
+                        <button
+                          onClick={() => handleWork(task.id, "submit_review")}
+                          disabled={working === task.id || !(notes[task.id] ?? "").trim()}
+                          className="min-h-9 px-2.5 py-1 rounded-sm text-[9px] font-mono tracking-wider transition-opacity disabled:opacity-40"
+                          style={{ background: "rgba(212,175,55,0.12)", color: "rgba(212,175,55,0.85)", border: "1px solid rgba(212,175,55,0.2)" }}
+                        >
+                          SUBMIT FOR REVIEW
+                        </button>
+                      </>
+                    )}
+                    {task.status !== "review" && (
                     <button
                       onClick={() => handleComplete(task.id)}
                       disabled={completing === task.id}
@@ -267,6 +349,8 @@ export function VATaskQueue() {
                     >
                       {completing === task.id ? "..." : "DONE"}
                     </button>
+                    )}
+                    {(task.status === "pending" || task.status === "in_progress") && (
                     <button
                       onClick={() => handleEscalate(task.id)}
                       disabled={escalating === task.id}
@@ -279,6 +363,7 @@ export function VATaskQueue() {
                     >
                       {escalating === task.id ? "..." : "ESC"}
                     </button>
+                    )}
                   </div>
                 </motion.div>
               );

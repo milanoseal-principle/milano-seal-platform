@@ -288,7 +288,7 @@ try {
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   if (credentials.has("virtual-assistant") && credentials.has("va-management")) {
     stage = "va-task-lifecycle";
-    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence });
+    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
   }
   if (!commercialOnly) {
     stage = "revoked-account-denial";
