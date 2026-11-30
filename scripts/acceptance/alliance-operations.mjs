@@ -74,7 +74,8 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     evidence.allianceStage = "partner-assignment-lifecycle";
     // Fixture: canonical RPC, bypassing only the eligibility facts we refuse to fabricate.
     const { data: assignedDispatch, error: assignError } = await admin.rpc("assign_dispatch_request", {
-      p_dispatch_id: dispatchId, p_operator_id: profileId, p_assigned_by: "acceptance-fixture",
+      // The dispatch route records the assigning operator's verified email (auth.actor).
+      p_dispatch_id: dispatchId, p_operator_id: profileId, p_assigned_by: credentials.get("release-founder").email,
     });
     assert.equal(assignError, null);
     const assignmentId = assignedDispatch.assignment_id;
