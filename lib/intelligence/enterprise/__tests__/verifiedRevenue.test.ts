@@ -135,7 +135,11 @@ test("only an explicit safe column list is selected (no wildcard, no raw payload
 test("Matter-state wiring and Founder Command remain intact", () => {
   const page = readFileSync("app/dashboard/founder/page.tsx", "utf8");
   assert.ok(/loadFounderMatterStateSnapshot/.test(page), "Source #1 wiring intact");
-  assert.ok(/loadFounderRevenueSnapshot/.test(page), "Source #2 wiring added");
+  // Source #2 (financial) is now the canonical Financial Portfolio. The legacy
+  // deals-column revenue snapshot must not render a competing figure beside it.
+  assert.ok(/loadFinancialPortfolio/.test(page), "Source #2 wiring: canonical Financial Portfolio");
+  assert.ok(!/loadFounderRevenueSnapshot/.test(page), "no competing legacy revenue feed on Founder OS");
+  assert.ok(/financialAuthority="financial_portfolio"/.test(page), "Founder Command declares the portfolio as financial authority");
   const fc = readFileSync("components/founder/FounderCommandCenter.tsx", "utf8");
   assert.ok(/DAILY_COMMAND_ITEMS/.test(fc) && /EnterpriseIntelligenceSection/.test(fc));
 });

@@ -155,7 +155,8 @@ test("no PII/notes/billing columns are selected (via canonical adapter)", () => 
 test("Matter and Revenue wiring remain intact", () => {
   const page = readFileSync("app/dashboard/founder/page.tsx", "utf8");
   assert.ok(/loadFounderMatterStateSnapshot/.test(page));
-  assert.ok(/loadFounderRevenueSnapshot/.test(page));
+  assert.ok(/loadFinancialPortfolio/.test(page), "canonical Financial Portfolio wired");
+  assert.ok(!/loadFounderRevenueSnapshot/.test(page), "no competing legacy revenue feed");
   assert.ok(/loadFounderOrganizationSnapshot/.test(page));
 });
 
