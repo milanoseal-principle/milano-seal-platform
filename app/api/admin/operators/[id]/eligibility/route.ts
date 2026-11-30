@@ -17,7 +17,10 @@ export async function POST(_req: NextRequest, { params }: Params) {
     const result = await persistEligibilityCheck(id);
     return NextResponse.json({ operator_id: id, ...result });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Evaluation failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("[operators] eligibility evaluation failed", {
+      category: "eligibility_evaluation_failed",
+      message: err instanceof Error ? err.message.slice(0, 200) : "unknown",
+    });
+    return NextResponse.json({ error: "ELIGIBILITY_EVALUATION_UNAVAILABLE" }, { status: 503 });
   }
 }
