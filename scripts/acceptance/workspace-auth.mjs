@@ -8,6 +8,7 @@ import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
 import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
 import { exerciseRevokedAccountDenial } from "./revoked-account-denial.mjs";
 import { exerciseAllianceOperations } from "./alliance-operations.mjs";
+import { exerciseProfessionalOperations } from "./professional-operations.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -295,6 +296,10 @@ try {
     stage = "alliance-operations";
     await exerciseAllianceOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
   }
+  if (credentials.has("professional")) {
+    stage = "professional-operations";
+    await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
   if (!commercialOnly) {
     stage = "revoked-account-denial";
     await exerciseRevokedAccountDenial({ browser, origin: appOrigin, admin, matterId, evidence, namespace, sql, users });
@@ -338,7 +343,7 @@ try {
   }
   // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
   // selectors and synthetic text, never credentials.
-  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
+  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
     evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;
