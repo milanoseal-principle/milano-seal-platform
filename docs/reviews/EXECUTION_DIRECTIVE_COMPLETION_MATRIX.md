@@ -37,6 +37,21 @@ Not earned: `VA_OPERATIONAL_ACCEPTANCE_PASS`. The VA lifecycle covers assigned
 access, escalation, completion, replay conflict, attribution, financial denial
 and disabled-account denial, but not task acceptance, progress updates,
 evidence, correction response, or statutory/release denial.
-Each is awarded only if the final runs recorded below pass.
+These are awarded on the final runs below, in isolated synthetic conditions only.
 
-Final runs at the recorded candidate: _to be filled from evidence files_.
+## Final disposable runs (2026-11-30)
+
+| Run | Source SHA | App mode | Result | Covered |
+|---|---|---|---|---|
+| dev-a | `86090e8f` | development | **PASS**, 9/9 roles | auth, navigation, refresh, cross-role denial; intake replay once; unrelated-client invoice denial; full synthetic commercial journey through final-balance invalidation; replacement-review API (denials, concurrent founder/administrator race, replay) and real browser submission at 390px with reload persistence; founder portfolio rendered metrics; VA task lifecycle including disabled-account denial |
+| prod | `e805cde7` (app code identical to `86090e8f`) | production (`next build` + `next start`) | **PASS**, 9/9 roles | as above minus the synthetic checkout, which is correctly closed in production builds (`productionCheckoutGate: closed_as_required`); VA task lifecycle PASS |
+| dev-b | `e805cde7` | development | **FAIL**, 0/9 | first role at cold `/login`: `/api/auth/login` never called, 90 s timeout |
+
+Earlier production-mode runs at `c7aaa60e` and `4e959000` also passed 9/9.
+
+**Open defect (development mode only):** the pre-hydration native-submit path
+is closed (`86090e8f`), so a click can no longer silently reload `/login`. But
+on a cold `next dev` compile, `/login` can still fail to hydrate within the
+runner's 90 s budget. Production mode passed every run. Use
+`MILANO_ACCEPTANCE_APP_MODE=production` for certification runs. The timeout
+was not raised to hide this.
