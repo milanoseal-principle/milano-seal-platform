@@ -27,7 +27,7 @@ node --import tsx --test tests/unit/routeInventoryCertification.test.ts
 |---|---|---|
 | Reviewed (bound in `routeAccessReviews.json`) | `origin/main` `aa84d27f` | `6eaaf3f706c4acd4fc34dca9bc35ce1c14038a547ef2f6b4507d25b719d8fc8a` |
 | PR #594 only | `7e5f08da` | `4cddeee21dad3f55ab34de0addb08931256a94a94400fc40835811d56fd9e643` |
-| Current candidate (PR #595 branch) | `a4a323df` and later | `8d9b88a4ffc091668a076fa83b588f95ac64a4ffbe52caa6f858676559efa6eb` |
+| Current candidate (PR #595 branch) | `a4a323df` through `da982769` (file unchanged since `a4a323df`) | `8d9b88a4ffc091668a076fa83b588f95ac64a4ffbe52caa6f858676559efa6eb` |
 
 The other nine files bound to this review still match their reviewed hashes.
 PR #594 on its own already makes the review stale.
