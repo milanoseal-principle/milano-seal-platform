@@ -60,3 +60,14 @@ test("directory search resolves names, aliases and codes, accent- and case-insen
   assert.equal(resolveJurisdiction("Republic of Korea")?.iso2, "KR");
   assert.equal(resolveJurisdiction("nowhere-land"), null);
 });
+
+test("quote route intelligence holds restricted destinations explicitly and keeps Italy under review", async () => {
+  const { projectQuoteRouteIntelligence } = await import("@/lib/pricing/destinationDocumentQuoteIntelligence");
+  for (const country of ["Cuba", "Iran", "Syria", "North Korea"]) {
+    const route = projectQuoteRouteIntelligence({ destination_country: country, origin_state: "Florida", document_type: "Power of Attorney" });
+    assert.ok(route.reviewRequired && route.reviewCodes.includes("ROUTE_DESTINATION_RESTRICTED"), country);
+  }
+  const italy = projectQuoteRouteIntelligence({ destination_country: "Italy", origin_state: "Florida", document_type: "Power of Attorney" });
+  assert.ok(!italy.reviewCodes.includes("ROUTE_DESTINATION_RESTRICTED"));
+  assert.ok(!italy.reviewCodes.includes("ROUTE_DESTINATION_NOT_IN_REGISTRY"));
+});
