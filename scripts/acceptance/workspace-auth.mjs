@@ -69,6 +69,8 @@ let browser;
 let server;
 let bucket;
 let stage = "startup";
+// Sanitized failure context: never credentials, cookies, tokens or form input.
+const diag = { role: null, httpStatus: null, path: null };
 
 // "development" (default) runs next dev; "production" builds and serves with
 // next start so acceptance is not limited to dev-server compilation behavior.
@@ -177,6 +179,7 @@ try {
 
   for (const [label, role, home, target, denied] of selectedWorkspaces) {
     const result = { role: label, passedAssertions: 0, result: "FAIL" };
+    Object.assign(diag, { role: label, httpStatus: null, path: null });
     evidence.roles.push(result);
     stage = "provision-user";
     const email = `${label}.${namespace}@example.invalid`;
@@ -195,6 +198,10 @@ try {
         return origin === appOrigin || origin === dbOrigin.origin ? route.continue() : route.abort();
       });
       const page = await context.newPage();
+      page.on("framenavigated", frame => { if (frame === page.mainFrame()) diag.path = new URL(frame.url()).pathname; });
+      page.on("response", response => {
+        if (new URL(response.url()).pathname === "/api/auth/login") diag.httpStatus = response.status();
+      });
       stage = "browser-login";
       let login;
       if (commercialOnly) {
@@ -308,6 +315,12 @@ try {
 } catch (error) {
   evidence.result = "FAIL";
   evidence.failedStage = stage;
+  evidence.failureContext = {
+    stage, role: diag.role, loginHttpStatus: diag.httpStatus, navigationPath: diag.path,
+    errorCategory: error?.name === "TimeoutError" ? "timeout"
+      : error?.code === "ERR_ASSERTION" ? "assertion" : error instanceof Error ? error.name : "unknown",
+    candidateSha: evidence.sourceSha,
+  };
   // Exception messages from browser actions can contain credential-bearing input.
   // Retain only the explicitly generated migration diagnostic and current role.
   if (error instanceof Error && error.message.startsWith("Canonical migration failed")) {
