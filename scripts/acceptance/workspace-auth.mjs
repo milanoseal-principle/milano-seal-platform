@@ -80,8 +80,12 @@ const diag = { role: null, httpStatus: null, path: null };
 const appMode = process.env.MILANO_ACCEPTANCE_APP_MODE ?? "development";
 assert.ok(["development", "production"].includes(appMode), "MILANO_ACCEPTANCE_APP_MODE must be development or production");
 
+// Synthetic, per-run cron secret so acceptance can invoke the real reconcile job.
+const cronSecret = randomUUID();
+
 function appEnvironment() {
   return {
+    CRON_SECRET: cronSecret,
     PATH: process.env.PATH,
     NEXT_PUBLIC_SUPABASE_URL: dbOrigin.origin,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: anonKey,
@@ -290,7 +294,7 @@ try {
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   if (credentials.has("virtual-assistant") && credentials.has("va-management")) {
     stage = "va-task-lifecycle";
-    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users, cronSecret });
   }
   if (credentials.has("alliance-partner")) {
     stage = "alliance-operations";

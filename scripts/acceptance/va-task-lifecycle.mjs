@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
-export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId, credentials, accountIds, evidence, users }) {
+export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId, credentials, accountIds, evidence, users, cronSecret }) {
   const contexts = [];
   const login = async label => {
     const context = await browser.newContext();
@@ -135,6 +135,36 @@ export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId
     for (const type of ["VA_TASK_ACCEPTED", "VA_TASK_PROGRESS", "VA_TASK_SUBMITTED_FOR_REVIEW", "VA_TASK_CORRECTION_REQUESTED", "VA_TASK_REVIEW_APPROVED"]) {
       assert.ok(workEvents.includes(type), type);
     }
+
+    evidence.vaTaskStage = "notifications";
+    const workNotes = async () => {
+      const { data, error } = await admin.from("notifications")
+        .select("recipient_email,status,delivery_status,error_classification,delivery_attempts,metadata,idempotency_key")
+        .eq("template_id", "va_task_lifecycle_v1").contains("metadata", { va_task_id: workId });
+      assert.equal(error, null);
+      return data;
+    };
+    const queued = await workNotes();
+    const vaEmail = credentials.get("virtual-assistant").email.toLowerCase();
+    const leadEmail = credentials.get("release-founder").email.toLowerCase();
+    const route = queued.map(n => `${n.metadata.event}->${n.recipient_email === vaEmail ? "va" : n.recipient_email === leadEmail ? "assigner" : "other"}`).sort();
+    assert.deepEqual(route, [
+      "VA_TASK_ACCEPTED->assigner", "VA_TASK_ASSIGNED->va", "VA_TASK_CORRECTION_REQUESTED->va", "VA_TASK_PROGRESS->assigner",
+      "VA_TASK_REVIEW_APPROVED->va", "VA_TASK_SUBMITTED_FOR_REVIEW->assigner", "VA_TASK_SUBMITTED_FOR_REVIEW->assigner",
+    ].sort(), "each transition notified exactly its authorized internal recipient (supervisor actions notify the VA)");
+    assert.ok(queued.every(n => n.status === "pending" && n.delivery_status === "pending"), "queued, not sent");
+    assert.equal(new Set(queued.map(n => n.idempotency_key)).size, queued.length, "no duplicate notifications (approval replay added none)");
+    const reconciled = await founderAdmin.get(origin + "/api/cron/notification-reconcile", { headers: { authorization: `Bearer ${cronSecret}` }, maxRedirects: 0 });
+    assert.equal(reconciled.status(), 200, "reconcile cron ran");
+    const dispatched = await workNotes();
+    assert.ok(dispatched.every(n => n.delivery_attempts === 1 && n.status === "failed" && n.delivery_status === "failed" && n.error_classification === "configuration"),
+      "dispatcher re-authorized and claimed every row; with no provider key each is classified configuration-failed, never delivered");
+    assert.equal((await founderAdmin.get(origin + "/api/cron/notification-reconcile", { headers: { authorization: "Bearer wrong" }, maxRedirects: 0 })).status(), 401, "cron requires its secret");
+    evidence.vaNotifications = {
+      queuedAtomically: queued.length, recipients: "assignee/assigner only, no self, no client",
+      dedupe: true, dispatch: "claimed once each; classified configuration (no provider key in disposable stack)",
+      delivered: 0, providerContacted: false,
+    };
 
     evidence.vaTaskStage = "reassignment";
     const moveAssigned = await post(founderAdmin, "/api/dashboard/va/tasks/assign", { ...assignBody, task_type: "courier_confirmation" });
