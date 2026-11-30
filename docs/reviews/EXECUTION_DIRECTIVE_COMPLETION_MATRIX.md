@@ -6,7 +6,7 @@ Classifications: `IMPLEMENTED_AND_VERIFIED` (isolated disposable evidence below)
 `STAGED_ONLY`. "Verified" always means verified in a disposable loopback Supabase with all canonical
 migrations applied and synthetic fixtures only. Nothing here is hosted, deployed or live verified.
 
-Migrations: **175** (170 existing + 5 forward). The 11 protected hashes are unchanged and verified.
+Migrations: **176** (170 existing + 6 forward). The 11 protected hashes are unchanged and verified.
 
 | # | Migration | SHA-256 |
 |---|---|---|
@@ -15,8 +15,9 @@ Migrations: **175** (170 existing + 5 forward). The 11 protected hashes are unch
 | 173 | `20261130110000_va_task_notifications.sql` | `15a9a68da6bb0461afde40691793063e66dd625dc099cd4dca3b1d6fc885d698` |
 | 174 | `20261130120000_alliance_assignment_reporting.sql` | `5d5b26039a898780b8164c8f268897d0ba02e677f7aed00ac3fee95daa769b1a` |
 | 175 | `20261130130000_notary_legacy_column_compatibility.sql` | `104849a5920d728b6b7708fe1ddeba521fbeaf26f134a32209eed1f6a8fb6e00` |
+| 176 | `20261130140000_identifier_requirement_policies.sql` | `c8f1f3ff770403625284dff3e07735e122783ae47fa24465fb68a07e490f519e` |
 
-All five are part of the protected release package (16 pending in total, not 11).
+All six are part of the protected release package (17 pending in total, not 11).
 
 | § | Requirement | Classification | Evidence / remaining |
 |---|---|---|---|
@@ -39,6 +40,7 @@ All five are part of the protected release package (16 pending in total, not 11)
 | 20 | Client Matter Control Portal | IMPLEMENTED_ACCEPTANCE_PENDING | domestic journey verified; international tracking pending |
 | 23 | Florida RON | IMPLEMENTED_AND_VERIFIED (isolated synthetic, PGlite) | P21 26/26 on 175 migrations. Statutory core: session lifecycle, executed artifact, commission presence/expiry, identity proofing, signer evidence, recording and journal references, notarial act, QC, operator verification, provider completion has no lifecycle authority, immutable SHA-256 artifacts, statutory audit immutability, corrections, Florida 10-year retention. Controls: recording/storage references unreadable to anon and authenticated, executed artifact bound to custody ledger, completion cannot release outside the governed chain, unpaid Matter cannot be scheduled. Positive release (RELEASE_EXECUTED_RON): release refused until verified settlement **and** zero balance **and** confirmed execution review; then the approved executed/final lineage releases exactly once, duplicate returns the same receipt, one custody release event. `RON_STATUTORY_ACCEPTANCE_PASS` awarded on the original §23 scope (isolated synthetic provider evidence; not live). Pending: disposable-stack signed-in browser journey (Phase V §02). |
 | 24 | Italy apostille | IMPLEMENTED_ACCEPTANCE_PENDING (release chain verified in isolated PGlite) | P22 CASE_19: route stays review-required (issuing/receiving authority unresolved), release refused without codice fiscale lock, exact chain releases once with one custody confirmation. Not covered: receiving-authority requirements, translation dependency, courier and delivery for the Italy corridor; live competent-authority requirements not re-verified. `ITALY_APOSTILLE_FULFILLMENT_PASS` not awarded. **Finding (Phase V §03):** `record_document_release` (20261109211027 and successors) refuses release for *every* Matter whose destination contains "italy" unless a confirmed `codice_fiscale` identifier lock exists, regardless of document, transaction or receiving authority. The repository's identifier schema governs how a codice fiscale is matched, not when it is required, so the universal scope is not source-backed. Narrowing it is a compliance decision (which Italy-bound document families may release without a fiscal code); the control is preserved unchanged pending that owner/compliance decision and source-backed requirement data. |
+| Identifier authority | Global identifier requirements (Phase V §02–05) | IMPLEMENTED_AND_VERIFIED (isolated); release wiring EXTERNAL_AUTHORITY_BLOCKED | Migration 176 + `lib/identifiers/requirements.ts`: versioned, source-backed, approval-governed policies by destination/identifier/origin/authority/document family/transaction/use/applicant; five classifications; only an approved NOT_REQUIRED removes a gate; unknown/unapproved resolve to governed review. Italian codice fiscale policies seeded as proposed from owner-provided official sources (not re-verified). Production `record_document_release` universal Italy gate unchanged; wiring the evaluator into release requires an approved policy decision. |
 | 22, 25–27 | Non-Hague, translation, in-person, multi-document/signer | IMPLEMENTED_ACCEPTANCE_PENDING | P22 (France/Germany, in-person release chain), P19 32/32 and P19 no-auth 22/22 cover generic chain, custody, courier and notification truth; no pathway-specific non-Hague, translation or multi-signer journey yet |
 | Global registry | Jurisdiction identity and classification | IMPLEMENTED_AND_VERIFIED (unit) | `lib/jurisdictions/registry.ts`: 236 jurisdictions (193 UN, 2 observers, 41 territories/SARs/other incl. 5 U.S. territories); Hague 129 / non-Hague 12 / unverified 95; availability manual-review 124 / unverified 108 / restricted 4; none operational or bookable; sanctioned destinations explicitly held in quote route intelligence. Not yet wired into the map directory UI. |
 | 28 | Document integrity | IMPLEMENTED_ACCEPTANCE_PENDING | domestic custody/release verified; per-pathway denial matrix pending |
