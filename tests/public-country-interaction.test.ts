@@ -31,14 +31,12 @@ test("globe country intelligence opens beside the globe instead of covering it",
 
 test("country route classes are interactive filters backed by the canonical destination registry", () => {
   assert.match(countriesPage, /CountriesDirectoryInteractive/);
-  assert.match(directory, /DESTINATIONS/);
-  assert.match(directory, /setFilter\("hague"\)/);
-  assert.match(directory, /setFilter\("non_hague"\)/);
+  assert.match(directory, /CLASSIFIED_JURISDICTIONS/);
+  assert.match(directory, /searchJurisdictions/);
+  assert.match(directory, /value="member"/);
+  assert.match(directory, /value="non_member_reviewed"/);
+  assert.match(directory, /value="unverified"/);
   assert.match(directory, /getPublicCountryExecutionIntelligence/);
-  assert.match(directory, /intelligence\.routeType === "hague_apostille"/);
-  assert.match(directory, /!intelligence\.verificationRequired/);
-  assert.match(directory, /Hague \/ apostille-route review/);
-  assert.match(directory, /Non-Hague \/ authentication review/);
   assert.match(directory, /Apostille review/);
   assert.doesNotMatch(directory, /Hague Convention member — apostille accepted/);
   assert.doesNotMatch(directory, /Non-member — consular legalization required/);

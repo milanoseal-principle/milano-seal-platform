@@ -8,3 +8,15 @@ test('Preview suppression is intentional and the validation opt-in is narrow',()
 test('P17 weaker direct navigation cannot overwrite first or last meaningful attribution',()=>{const paid={landingPage:'/apostille/italy/power-of-attorney',source:'approved-campaign',language:'en',capturedAt:'2026-11-08T00:00:00Z'} satisfies SeoTouch;const direct={landingPage:'/portal',language:'en',capturedAt:'2026-11-08T01:00:00Z'} satisfies SeoTouch;const merged=mergeSeoAttribution({firstTouch:paid,lastTouch:paid},direct);assert.equal(merged.firstTouch,paid);assert.equal(merged.lastTouch,paid);});
 
 test('P13 courier read projection preserves legal destination and actual delivery country',()=>{const row=projectShippingMatter({id:'controlled',docs_count:3,lane:'Priority',destination_country:'Italy',client_name:'Controlled client',ship_to:{street1:'Controlled street',city:'Controlled city',country:'US',state:'FL',zip:'00000'}});assert.equal(row.document_count,3);assert.equal(row.tier,'Priority');assert.equal(row.destination_country,'Italy');assert.equal(buildRecipientAddressFromMatter(row).country,'US');});
+
+test("courier projection keeps missing destination data unavailable and uses the stored recipient", () => {
+  const malformed = projectShippingMatter({ destination_country: "Italy", docs_count: null, ship_to: { country: "unknown", street1: "  " } });
+  assert.equal(malformed.document_count, null);
+  assert.equal(malformed.shipping_street1, null);
+  assert.equal(buildRecipientAddressFromMatter(malformed).country, "");
+  const current = projectShippingMatter({ client_name: "Client", execution_tier: "priority", docs_count: 2,
+    is_paid_and_released: false, ship_to: { name: "Recipient", country: "Italy", address_line1: "Via Roma", city: "Rome", postal_code: "00100", is_paid_and_released: true } });
+  assert.equal(buildRecipientAddressFromMatter(current).name, "Recipient");
+  assert.equal(buildRecipientAddressFromMatter(current).country, "IT");
+  assert.equal(current.is_paid_and_released, false);
+});
