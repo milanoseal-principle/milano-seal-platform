@@ -26,6 +26,7 @@ import {
   UserRoundCheck,
 } from "lucide-react";
 import flagStyles from "./FlagTakeover.module.css";
+import { CLASSIFIED_JURISDICTIONS, resolveJurisdiction, classifyJurisdiction } from "@/lib/jurisdictions/registry";
 import { DESTINATIONS, type Destination } from "@/data/destinations";
 import { getCountryExecutionIntelligence } from "@/data/country-execution-intelligence";
 
@@ -106,13 +107,47 @@ function routeTimeline(slug: string) {
 }
 
 export function ExecutionIntelligenceWorkspace({ initialCountry }: { initialCountry?: string }) {
-  const initialSlug = COUNTRY_SLUGS.includes(initialCountry as (typeof COUNTRY_SLUGS)[number])
-    ? (initialCountry as (typeof COUNTRY_SLUGS)[number])
-    : "italy";
-
+  const [destination, setDestination] = useState(() => resolveJurisdiction(initialCountry) ?? resolveJurisdiction("IT")!);
   const [documentKey, setDocumentKey] = useState<DocumentKey>("birth-certificate");
-  const [countrySlug, setCountrySlug] = useState<string>(initialSlug);
+  const jurisdiction = classifyJurisdiction(destination);
+  const chooseCountry = (value: string) => {
+    const resolved = resolveJurisdiction(value);
+    if (resolved) setDestination(resolved);
+  };
+  return (
+    <>
+      <div className="mx-auto max-w-6xl px-4 py-4">
+        <label className="grid max-w-md gap-2 text-sm text-white/80">Destination jurisdiction
+          <select className="min-h-11 rounded border border-white/25 bg-black px-3 text-white" value={jurisdiction.iso2} onChange={event => chooseCountry(event.target.value)}>
+            {CLASSIFIED_JURISDICTIONS.map(item => <option key={item.iso2} value={item.iso2}>{item.name}</option>)}
+          </select>
+        </label>
+      </div>
+      {jurisdiction.intelligenceSlug && jurisdiction.hague !== "unverified" && jurisdiction.availability !== "restricted" ? (
+        <ReviewedDestinationWorkspace countrySlug={jurisdiction.intelligenceSlug} setCountrySlug={chooseCountry}
+          documentKey={documentKey} setDocumentKey={setDocumentKey} />
+      ) : (
+        <section className="mx-auto max-w-6xl space-y-4 px-4 pb-10 text-white">
+          <h1 className="font-serif text-3xl">{jurisdiction.name}</h1>
+          <p>{jurisdiction.availability === "restricted" ? "Destination screening required." : "Receiving-authority requirements are unverified."} Request manual review before planning execution.</p>
+          <Link className="inline-flex min-h-11 items-center underline" href={`/intake?source=execution-intelligence&document=${encodeURIComponent(documentKey)}&country=${jurisdiction.iso2}`}>
+            Request review
+          </Link>
+          <div className="relative min-h-[540px] overflow-hidden">
+            <GlobalIntelMapInteractive selectedDest={null} onSelect={item => item && chooseCountry(item.slug)} />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
 
+function ReviewedDestinationWorkspace({ countrySlug, setCountrySlug, documentKey, setDocumentKey }: {
+  countrySlug: string;
+  setCountrySlug: (value: string) => void;
+  documentKey: DocumentKey;
+  setDocumentKey: (value: DocumentKey) => void;
+}) {
   const selectedDestination = useMemo(() => destinationForSlug(countrySlug), [countrySlug]);
   const intel = useMemo(() => getCountryExecutionIntelligence(countrySlug), [countrySlug]);
   const intakeHref = `/intake?source=execution-intelligence&document=${encodeURIComponent(documentKey)}&country=${encodeURIComponent(countrySlug)}`;

@@ -394,7 +394,10 @@ export function searchJurisdictions(query: string, limit = 20): JurisdictionClas
   const q = slug(query);
   if (!q) return [];
   const exact = resolveJurisdiction(query);
-  const matches = CLASSIFIED_JURISDICTIONS.filter(j => slug(j.name).includes(q) || j.iso2.toLowerCase() === q || j.iso3.toLowerCase() === q);
+  const aliasMatches = new Set(Object.entries(ALIASES)
+    .filter(([alias]) => alias.includes(q)).map(([, iso2]) => iso2));
+  const matches = CLASSIFIED_JURISDICTIONS.filter(j => slug(j.name).includes(q) ||
+    j.iso2.toLowerCase() === q || j.iso3.toLowerCase() === q || aliasMatches.has(j.iso2));
   const ordered = exact ? [classifyJurisdiction(exact), ...matches.filter(j => j.iso2 !== exact.iso2)] : matches;
   return ordered.slice(0, limit);
 }

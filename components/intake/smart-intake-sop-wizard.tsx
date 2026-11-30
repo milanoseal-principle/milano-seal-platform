@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { JURISDICTIONS, resolveJurisdiction } from "@/lib/jurisdictions/registry";
 import { SmartMatterIntake } from "@/components/intake/SmartMatterIntake";
 import { FileUploadZone } from "@/components/intake/FileUploadZone";
 import type { MatterAnalysis } from "@/lib/intake/matterAnalysis";
@@ -69,13 +70,11 @@ const INITIAL: FormState = {
   witnessWording: "",
 };
 
-const COUNTRIES = [
-  "United States", "Italy", "Spain", "Portugal", "Mexico", "Brazil", "Colombia", "France", "Germany", "Greece",
-  "United Kingdom", "Canada", "Australia", "Netherlands", "Switzerland", "Austria", "Argentina", "Japan", "South Korea",
-  "United Arab Emirates", "India", "South Africa", "New Zealand", "Ireland", "Poland", "Czech Republic", "Hungary", "Romania",
-  "Bulgaria", "Croatia", "Sweden", "Norway", "Denmark", "Finland", "Belgium", "Luxembourg", "Turkey", "Israel", "Qatar",
-  "Saudi Arabia", "Other",
-];
+const COUNTRIES = [...JURISDICTIONS.map(j => j.name).sort((a, b) => a.localeCompare(b)), "Other"];
+
+function destinationName(value: string | undefined) {
+  return resolveJurisdiction(value)?.name ?? value ?? "";
+}
 
 const inputCls = "w-full min-h-12 rounded-sm border border-[rgba(198,165,90,0.18)] bg-[#0A0A0A] px-4 py-3 text-base text-white placeholder:text-[#9A9488]/50 focus:border-[var(--ms-gold)] focus:outline-none sm:text-sm";
 const labelCls = "mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--ms-gold)]/70";
@@ -121,7 +120,7 @@ export function SmartIntakeSOPWizard({ initialTier = "priority", prefill, courte
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [form, setForm] = useState<FormState>({
     ...INITIAL,
-    destinationCountry: prefill?.country || "",
+    destinationCountry: destinationName(prefill?.country),
     documentType: prefill?.document?.replace(/-/g, " ") || "",
     description: prefill?.matter ? prefill.matter.replace(/_/g, " ") : "",
   });
@@ -179,7 +178,7 @@ export function SmartIntakeSOPWizard({ initialTier = "priority", prefill, courte
   useEffect(() => {
     try {
       const draft = restoreIntakeDraft(sessionStorage.getItem(INTAKE_DRAFT_KEY), draftContext);
-      if (draft) { setForm(draft.form); setAnalysis(draft.analysis ?? null); setExecutionDraft(draft.form.executionType); setStep(draft.step); }
+      if (draft) { setForm({ ...draft.form, destinationCountry: destinationName(draft.form.destinationCountry) }); setAnalysis(draft.analysis ?? null); setExecutionDraft(draft.form.executionType); setStep(draft.step); }
     } catch { setDraftStorageAvailable(false); }
     setDraftReady(true);
   }, [draftContext]);
@@ -356,7 +355,7 @@ export function SmartIntakeSOPWizard({ initialTier = "priority", prefill, courte
 
   const answerQuestion = (question: IntakeQuestion, value: string) => {
     markStarted();
-    if (question.id === "destination") setField("destinationCountry", value);
+    if (question.id === "destination") setField("destinationCountry", destinationName(value));
     else if (question.id === "document_origin") setField("originState", value);
     else if (question.id === "signer_location") setField("signerLocation", value);
     else if (question.id === "apostille_needed" || question.id === "resolve_apostille") {
@@ -693,7 +692,7 @@ export function SmartIntakeSOPWizard({ initialTier = "priority", prefill, courte
                       <div className="space-y-3">
                         {question.id === "destination" ? (
                           <select value={questionDrafts[question.id] || ""} onChange={(e) => setQuestionDrafts((prev) => ({ ...prev, [question.id]: e.target.value }))} className={inputCls}>
-                            <option value="">— Select destination —</option>{COUNTRIES.map((country) => <option key={country}>{country}</option>)}
+                            <option value="">— Select destination —</option>{Array.from(new Set([...COUNTRIES, ...(form.destinationCountry ? [form.destinationCountry] : [])])).map((country) => <option key={country}>{country}</option>)}
                           </select>
                         ) : (
                           <input value={questionDrafts[question.id] || ""} onChange={(e) => setQuestionDrafts((prev) => ({ ...prev, [question.id]: e.target.value }))} placeholder={question.id === "document_origin" ? "State or federal issuing authority" : "City and state"} className={inputCls} />

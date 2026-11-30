@@ -5,6 +5,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { projectShippingMatter } from "@/lib/shippo/address";
+import { evaluatePaymentGate } from "@/lib/safety/payment-integrity";
+import { minorUnits } from "@/lib/financial/projection";
 import { isOperatorOrFounder } from "@/lib/security/access-control";
 import { loadAuthorityPacket } from "./authorityPacketServer";
 import { getMatterShipmentLegs, type LogisticsMatterFacts, type ShipmentLegRow } from "./authorityLogistics";
@@ -59,14 +62,26 @@ export async function loadLogisticsContext(matterRef: string): Promise<Logistics
   const base = admin
     .from("deals")
     .select(
-      "id, deal_id, status, deal_status, tier, client_name, email, phone, document_type, document_count, destination_country, country, shipping_street1, shipping_street2, shipping_city, shipping_state, shipping_zip, apostille_required, release_frozen, is_paid_and_released",
+      "id,deal_id,status,deal_status,execution_tier,lane,client_name,email,phone,document_type,docs_count,ship_to,destination_country,apostille_required,is_paid_and_released,payment_status,payment_confirmed,payment_settlement_status,amount_due,amount_paid,final_total,balance_amount_received,balance_payment_status,balance_paid_at",
     );
   const { data } = UUID_RE.test(matterRef)
     ? await base.or(`id.eq.${matterRef},deal_id.eq.${matterRef}`).maybeSingle()
     : await base.eq("deal_id", matterRef).maybeSingle();
   if (!data) return null;
-  const matter = data as unknown as LogisticsMatterRow;
-  const [packetContext, legs] = await Promise.all([loadAuthorityPacket(matter.id), getMatterShipmentLegs(admin, matter.id)]);
+  const [packetContext, legs, incidents] = await Promise.all([
+    loadAuthorityPacket(data.id),
+    getMatterShipmentLegs(admin, data.id),
+    admin.from("compliance_incidents").select("id").eq("matter_id", data.id)
+      .not("status", "in", "(CLOSED,MATTER_RESTORED_OR_CLOSED)")
+      .or("release_frozen.eq.true,severity.in.(HIGH,CRITICAL)").limit(1),
+  ]);
+  const matter = { ...projectShippingMatter(data), release_frozen: Boolean(incidents.error || incidents.data?.length) };
+  const total = minorUnits(data.final_total);
+  const retainer = minorUnits(data.amount_paid);
+  const balance = data.balance_payment_status === "paid" && data.balance_paid_at
+    ? minorUnits(data.balance_amount_received) : 0;
+  const currentFinancialClearance = total !== null && total > 0 && retainer !== null && balance !== null &&
+    retainer + balance === total && evaluatePaymentGate(data) === "PAYMENT_CONFIRMED";
   return {
     admin,
     matter,
@@ -76,6 +91,7 @@ export async function loadLogisticsContext(matterRef: string): Promise<Logistics
       apostilleRequired: matter.apostille_required,
       releaseFrozen: matter.release_frozen,
       isPaidAndReleased: matter.is_paid_and_released,
+      currentFinancialClearance,
     },
     packet: packetContext?.projection ?? null,
     legs,

@@ -6,13 +6,13 @@ import {
   ArrowRight,
   CheckCircle,
   FileText,
-  Globe2,
   Landmark,
   Languages,
   PackageCheck,
   Route,
   Users,
 } from "lucide-react";
+import { CLASSIFIED_JURISDICTIONS, searchJurisdictions, type WorldRegion } from "@/lib/jurisdictions/registry";
 import { DESTINATIONS, type Destination } from "@/data/destinations";
 import { buildDestinationIntelligence } from "@/components/landing/destination-intelligence-card";
 import { getPublicCountryExecutionIntelligence } from "@/data/public-country-intelligence";
@@ -32,32 +32,9 @@ const FEATURED_SLUGS = [
   "canada",
 ] as const;
 
-type DirectoryFilter = "featured" | "hague" | "non_hague";
-
-const featured = FEATURED_SLUGS.map((slug) =>
-  DESTINATIONS.find((destination) => destination.slug === slug),
-).filter((destination): destination is Destination => Boolean(destination));
-
-const FILTER_COPY: Record<
-  DirectoryFilter,
-  { title: string; description: string }
-> = {
-  featured: {
-    title: "Priority corridors",
-    description:
-      "High-demand jurisdictions with structured document-routing intelligence.",
-  },
-  hague: {
-    title: "Hague / apostille-route review",
-    description:
-      "Current Hague-route destinations in the canonical routing registry. Document origin and matter-specific receiving-authority review still control the applicable path.",
-  },
-  non_hague: {
-    title: "Non-Hague / authentication review",
-    description:
-      "Destinations where apostille is not the controlling route and authentication, embassy, consular, or receiving-authority review may apply.",
-  },
-};
+const featured = FEATURED_SLUGS.map(slug => DESTINATIONS.find(destination => destination.slug === slug))
+  .filter((destination): destination is Destination => Boolean(destination));
+const regions = [...new Set(CLASSIFIED_JURISDICTIONS.map(j => j.region))].sort();
 
 function routeSignals(destination: Destination) {
   const governed = getPublicCountryExecutionIntelligence(
@@ -263,103 +240,54 @@ function CountryDirectoryDossier({ country }: { country: Destination }) {
 }
 
 export function CountriesDirectoryInteractive() {
-  const [filter, setFilter] = useState<DirectoryFilter>("featured");
-
-  const destinations = useMemo(() => {
-    if (filter === "featured") return featured;
-
-    return [...DESTINATIONS]
-      .filter((destination) => {
-        const intelligence = getPublicCountryExecutionIntelligence(
-          destination.slug,
-          destination.name,
-        );
-        const isApostille =
-          intelligence.routeType === "hague_apostille" &&
-          !intelligence.verificationRequired;
-        return filter === "hague" ? isApostille : !isApostille;
-      })
-      .sort((a, b) => b.demand - a.demand || a.name.localeCompare(b.name));
-  }, [filter]);
-
-  const copy = FILTER_COPY[filter];
+  const [query, setQuery] = useState("");
+  const [region, setRegion] = useState<WorldRegion | "">("");
+  const [status, setStatus] = useState("");
+  const jurisdictions = useMemo(() => {
+    const source = query.trim() ? searchJurisdictions(query, CLASSIFIED_JURISDICTIONS.length) : CLASSIFIED_JURISDICTIONS;
+    return source.filter(j => (!region || j.region === region) &&
+      (!status || j.hague === status || j.availability === status || j.kind === status));
+  }, [query, region, status]);
 
   return (
     <>
-      <section className="pb-4 px-4 sm:px-6">
-        <div className="mx-auto max-w-5xl">
-          <div className="flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:flex-wrap">
-            <button
-              type="button"
-              onClick={() => setFilter("featured")}
-              aria-pressed={filter === "featured"}
-              className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm transition-colors ${
-                filter === "featured"
-                  ? "border-[#C6A55A]/55 bg-[#C6A55A]/10 text-[#E2C979]"
-                  : "border-white/[0.08] bg-white/[0.02] text-[#8A8A8A] hover:border-[#C6A55A]/25 hover:text-[#C6A55A]"
-              }`}
-            >
-              <Globe2 className="h-4 w-4" />
-              Featured Corridors
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilter("hague")}
-              aria-pressed={filter === "hague"}
-              className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm transition-colors ${
-                filter === "hague"
-                  ? "border-emerald-500/45 bg-emerald-500/[0.08] text-emerald-300"
-                  : "border-white/[0.08] bg-white/[0.02] text-[#8A8A8A] hover:border-emerald-500/25 hover:text-emerald-300"
-              }`}
-            >
-              <CheckCircle className="h-4 w-4" />
-              Hague / apostille-route review
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilter("non_hague")}
-              aria-pressed={filter === "non_hague"}
-              className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm transition-colors ${
-                filter === "non_hague"
-                  ? "border-amber-500/45 bg-amber-500/[0.08] text-amber-300"
-                  : "border-white/[0.08] bg-white/[0.02] text-[#8A8A8A] hover:border-amber-500/25 hover:text-amber-300"
-              }`}
-            >
-              <span className="h-4 w-4 rounded-full border border-current" />
-              Non-Hague / authentication review
-            </button>
-          </div>
-
-          <div className="mt-5 rounded-xl border border-[#C6A55A]/12 bg-[#C6A55A]/[0.025] px-4 py-3 text-center">
-            <p className="text-sm font-medium text-white/80">
-              {copy.title} · {destinations.length} jurisdiction{destinations.length === 1 ? "" : "s"}
-            </p>
-            <p className="mx-auto mt-1 max-w-3xl text-xs leading-5 text-white/40">
-              {copy.description}
-            </p>
-          </div>
+      <section className="mx-auto max-w-6xl px-4 py-6 sm:px-6" aria-labelledby="destination-directory">
+        <h2 id="destination-directory" className="font-serif text-3xl text-white">Find a jurisdiction</h2>
+        <div className="my-4 grid gap-3 sm:grid-cols-3">
+          <label className="grid gap-1 text-sm text-white/80">Country, territory or ISO code
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)} className="min-h-11 rounded border border-white/25 bg-black px-3 text-white" />
+          </label>
+          <label className="grid gap-1 text-sm text-white/80">Region
+            <select value={region} onChange={event => setRegion(event.target.value as WorldRegion | "")} className="min-h-11 rounded border border-white/25 bg-black px-3 text-white">
+              <option value="">All regions</option>
+              {regions.map(value => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm text-white/80">Classification
+            <select value={status} onChange={event => setStatus(event.target.value)} className="min-h-11 rounded border border-white/25 bg-black px-3 text-white">
+              <option value="">All classifications</option>
+              <option value="member">Reviewed Hague</option>
+              <option value="non_member_reviewed">Reviewed non-Hague</option>
+              <option value="unverified">Authentication unverified</option>
+              <option value="restricted">Restricted</option>
+            </select>
+          </label>
         </div>
+        <p role="status" className="mb-3 text-sm text-white/65">{jurisdictions.length} jurisdictions</p>
+        <ul className="grid max-h-[32rem] gap-3 overflow-auto sm:grid-cols-2 lg:grid-cols-3">
+          {jurisdictions.map(j => <li key={j.iso2} className="rounded-lg border border-white/15 p-3">
+            <h3 className="font-medium text-white">{j.name} <span className="text-xs text-white/65">{j.iso2} · {j.iso3}</span></h3>
+            <p className="text-xs text-white/65">{j.kind.replaceAll("_", " ")} · {j.hague === "member" ? "Reviewed Hague" : j.hague === "non_member_reviewed" ? "Reviewed non-Hague" : "Authentication unverified"}</p>
+            <p className="text-xs text-white/65">{j.availability === "restricted" ? "Restricted · screening required" : j.availability === "requirements_unverified" ? "Requirements unverified · manual review" : "Matter-specific review required"}</p>
+            <Link href={`/intake?country=${encodeURIComponent(j.iso2)}`} className="inline-flex min-h-11 items-center text-sm text-[#E2C979] underline">Request review for {j.name}</Link>
+          </li>)}
+        </ul>
       </section>
-
-      <section className="py-8 px-4 sm:px-6" aria-live="polite">
-        <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {destinations.map((country) => (
-            <CountryDirectoryDossier key={country.slug} country={country} />
-          ))}
+      <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6" aria-labelledby="featured-corridors">
+        <h2 id="featured-corridors" className="mb-4 font-serif text-3xl text-white">Featured corridors</h2>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {featured.map(country => <CountryDirectoryDossier key={country.slug} country={country} />)}
         </div>
-
-        {destinations.length === 0 && (
-          <div className="mx-auto max-w-2xl rounded-2xl border border-white/[0.08] bg-white/[0.02] px-6 py-10 text-center">
-            <p className="text-base text-white/70">
-              No jurisdictions are currently classified in this filter.
-            </p>
-            <p className="mt-2 text-sm text-white/40">
-              The Milano Seal fails closed when current treaty or routing authority is not established.
-            </p>
-          </div>
-        )}
       </section>
     </>
   );

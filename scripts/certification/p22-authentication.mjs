@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {certificationRun,isolatedCanonicalDatabase,wiseFixtures,syntheticIdentifierLock} from './shared.mjs';
 import {projectQuoteRouteIntelligence} from '../../lib/pricing/destinationDocumentQuoteIntelligence.ts';
 import {versionBytes} from '../../lib/documents/versions.ts';
+import { exerciseItalyCourier } from '../acceptance/italy-apostille-courier.mjs';
 import {prepareAuthenticationMatter} from './release-chain-fixture.mjs';
 const run=certificationRun('P22'),{report,check,assert}=run;let db;
 const registryFiles=['data/country-execution-intelligence.ts','lib/compliance/verified-country-overrides.ts','lib/milano-seal/global-acceptance/hague-country-registry.ts'];
@@ -53,6 +54,7 @@ try{
   assert.equal(Number((await db.query("select count(*) n from custody_ledger where deal_id=$1 and event='DOC_RELEASE_CONFIRMED'",[italy.matter])).rows[0].n),1);
   assert.equal((await db.query('select destination_country from deals where id=$1',[italy.matter])).rows[0].destination_country,'Italy');
   report.italy_release_custody_hash=first.hash;
+  report.italy_courier=await exerciseItalyCourier({db,matterId:italy.matter,actor});
  });
  report.registry_hash_after=registryHash();assert.equal(report.registry_hash_after,report.registry_hash_before);Object.assign(report,{matter_id:matter,origin:'Florida',destination:'France',document_type:'Power of Attorney',authority_id:authority,submission_reference:'SIM-AUTHORITY-SUBMISSION',source_version_id:source,submitted_version_id:submitted,returned_version_id:returned,release_version_id:final,versions:(await db.query('select id,stage,file_hash,parent_version_id,approval_status from document_versions where matter_id=$1 order by id',[matter])).rows,scope:'SYNTHETIC_ISSUING_AUTHORITY_NOT_LEGAL_ACCEPTANCE',status:'PASS'});
  const policy=randomUUID();await db.query("insert into policy_versions(id,policy_type,version,effective_at,status,content_sha256,content_reference,required_surfaces,created_by) values($1,'TERMS_OF_SERVICE','SIM-RESTORE','2026-01-01','active',$2,'simulation:policy',array['simulation'],$3)",[policy,'d'.repeat(64),actor]);
