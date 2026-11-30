@@ -527,12 +527,13 @@ export async function POST(
         void notifyClient(reviewRowId, "intake_received").catch(() => {});
       }
       void logActivity({
-        deal_id,
+        deal_id: reviewRowId ?? null,
         actor: source === "admin" ? "admin" : `${source}-intake`,
         action: "created",
         detail: `Intake captured — execution review required · ${country} · ${reviewReasons.join(", ")}`,
         meta: {
           source,
+          matter_reference: deal_id,
           execution_truth: executionTruth,
           execution_review_required: true,
           reasons: reviewReasons,
@@ -1104,12 +1105,13 @@ export async function POST(
         });
       }
       await logActivity({
-        deal_id,
+        deal_id: deal?.id ?? null,
         actor,
         action: "created",
         detail: `Intake captured · ${finalLane} lane · $${effectiveTotal} · ${country} · ${originAuthorityLabel}`,
         meta: {
           source,
+          matter_reference: deal_id,
           lane: finalLane,
           execution_truth: executionTruth,
           original_total: pricing.total,
