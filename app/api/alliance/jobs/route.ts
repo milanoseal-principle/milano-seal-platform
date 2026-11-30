@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -36,7 +37,7 @@ export async function GET() {
   }
 
   const role =
-    ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+    await resolveServerRole(user);
   if (!ALLOWED_ROLES.includes(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

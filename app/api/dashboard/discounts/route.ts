@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizeDiscountCode } from "@/lib/discountCodes";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ async function requireFounderOrAdmin() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
-  const role = String(user.app_metadata?.role ?? "");
+  const role = await resolveServerRole(user);
   return MANAGER_ROLES.has(role) ? { user, role } : null;
 }
 

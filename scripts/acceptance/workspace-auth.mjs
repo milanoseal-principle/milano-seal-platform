@@ -274,8 +274,28 @@ try {
   assert.ok(releaseUser.data.user?.id);
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
-  stage = "commercial-checkout";
-  await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
+  if (appMode === "production") {
+    // A production build must keep the local synthetic checkout closed: the
+    // approved-checkout surface is only enabled for isolated development or an
+    // explicit hosted activation. Verify the gate instead of bypassing it.
+    stage = "production-checkout-gate";
+    const gateContext = await browser.newContext();
+    try {
+      const signedIn = await gateContext.request.post(appOrigin + "/api/auth/login", {
+        headers: { origin: appOrigin }, data: credentials.get("client"), maxRedirects: 0,
+      });
+      assert.equal(signedIn.status(), 200);
+      const offer = await gateContext.request.get(
+        appOrigin + `/api/portal/me/policy-acceptance?surface=client_quote_acceptance&deal_id=${matterId}`, { maxRedirects: 0 });
+      assert.equal(offer.status(), 404, "production build must not expose the local approved checkout");
+      evidence.productionCheckoutGate = "closed_as_required";
+    } finally {
+      await gateContext.close();
+    }
+  } else {
+    stage = "commercial-checkout";
+    await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
+  }
   evidence.result = "PASS";
 } catch (error) {
   evidence.result = "FAIL";

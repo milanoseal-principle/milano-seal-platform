@@ -12,6 +12,7 @@ import { sanitizeRouteEvidence } from "@/lib/pricing/operatorQuotePrefill";
 import { DOCUMENT_ORIGIN_ROUTING_MATRIX } from "@/lib/international-execution/operationalGovernance";
 import { declarationLabel, type ResolutionFact } from "@/lib/matter/matterResolution";
 import { loadMatterResolution, RESOLUTION_MATTER_SELECT, type ResolutionMatterRow } from "@/lib/matter/matterResolutionServer";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -22,7 +23,7 @@ async function operatorIdentity() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const role = user?.app_metadata?.role as string | undefined;
+  const role = user ? await resolveServerRole(user) : undefined;
   if (!user || !isOperatorOrFounder(role)) return null;
   return {
     id: user.id,
