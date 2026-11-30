@@ -141,6 +141,20 @@ try {
   evidence.migrationsApplied = migrations.length;
   sql("notify pgrst, 'reload schema';");
 
+  // Schema-wide API-role exposure sweep: a public table the anon role can SELECT that has no row
+  // level security, or an unconditional policy open to anon/public, is reachable with the public
+  // key. Only the two deliberate exceptions may remain.
+  stage = "api-role-exposure";
+  const exposed = sql(`
+    select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r','p') and has_table_privilege('anon', c.oid, 'SELECT')
+      and (not c.relrowsecurity or exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname
+        and p.roles && array['public','anon']::name[] and coalesce(p.qual, p.with_check, 'true') = 'true'))
+    order by 1;`).trim().split("\n").filter(Boolean);
+  const allowedExposure = ["compliance_rules", "ux_learning_events"];
+  assert.deepEqual(exposed.filter(name => !allowedExposure.includes(name)), [], "public tables reachable with the anon key");
+  evidence.apiRoleExposure = { reachable: exposed, allowed: allowedExposure };
+
   stage = "private-storage";
   const bucketName = `acceptance-${namespace}`;
   const objectName = "synthetic-document.txt";
