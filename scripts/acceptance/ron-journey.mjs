@@ -269,7 +269,7 @@ export async function exerciseRonJourney({ browser, origin, admin, credentials, 
     const verifyPath = `/api/dashboard/ron/sessions/${sessionId}/evidence/verify`;
     const early = await post(founder, verifyPath, { action: "complete" });
     assert.equal(early.status(), 409, "completion refused before evidence");
-    await json(await post(founder, evidencePath, {
+    const evidenceBody = {
       session: {
         notary_name: "Synthetic Notary", notary_commission_number: "SIM-COMMISSION", notary_commission_jurisdiction: "FL",
         notary_commission_expires_on: "2030-01-01", notarial_act_type: "acknowledgment", notarial_act_count: 1,
@@ -283,13 +283,16 @@ export async function exerciseRonJourney({ browser, origin, admin, credentials, 
         credential_analysis_reference: "acceptance:credential", kba_result: "passed", kba_reference: "acceptance:kba",
         awareness_willingness_confirmed_at: executedAt, awareness_willingness_reference: "acceptance:awareness",
       }],
-    }), "record statutory evidence fields");
+    };
+    const unexplained = await post(founder, evidencePath, evidenceBody);
+    assert.equal(unexplained.status(), 422, `overwriting recorded evidence needs a reason (got ${unexplained.status()})`);
+    await json(await post(founder, evidencePath, { ...evidenceBody, reason: "Operator recorded the provider journal and session evidence after review" }), "record statutory evidence fields");
     await json(await post(founder, verifyPath, { action: "verify" }), "verify evidence");
     assert.equal((await post(client, verifyPath, { action: "complete" })).status() >= 400, true, "client cannot complete");
     const qaPath = "/api/dashboard/execution-qa";
     const qa = await json(await post(founder, qaPath, { deal_id: matterId, checklist_type: "RON_QA" }), "open RON QA");
     await json(await post(founder, `${qaPath}/${matterId}/pass`), "pass RON QA");
-    await json(await post(founder, evidencePath, { session: { qc_status: "passed", qc_review_reference: qa.id } }), "record QC");
+    await json(await post(founder, evidencePath, { session: { qc_status: "passed", qc_review_reference: qa.id }, reason: "Execution QA passed by an administrator" }), "record QC");
     const statutoryBody = {
       provider_reference: bnSessionId, provider_evidence_reference: "acceptance:provider", notary_identity_reference: "acceptance:notary",
       commission_reference: "acceptance:commission", commission_jurisdiction: "FL", commission_expires_at: "2030-01-01T00:00:00Z", act_count: 1,
