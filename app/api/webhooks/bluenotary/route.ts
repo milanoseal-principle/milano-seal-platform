@@ -85,31 +85,35 @@ async function advanceMatterIntoExecution(
   }
 
   const now = new Date().toISOString();
-  let update = supabase
-    .from('deals')
-    .update({
-      status: 'in_execution',
-      deal_status: 'in_execution',
-      execution_at: now,
-      executed_at: now,
-      last_activity: now,
-    })
-    .eq('id', matter.id)
-    .eq('status', matter.status);
-
-  update = matter.deal_status == null
-    ? update.is('deal_status', null)
-    : update.eq('deal_status', matter.deal_status);
-
-  const { data: advanced, error } = await update.select('id').maybeSingle();
+  const advance = (fields: Record<string, unknown>) => {
+    const update = supabase.from('deals').update(fields).eq('id', matter.id).eq('status', matter.status);
+    return (matter.deal_status == null ? update.is('deal_status', null) : update.eq('deal_status', matter.deal_status))
+      .select('id')
+      .maybeSingle();
+  };
+  // Canonical schemas store executed_at only; older hosted schemas also carry the legacy
+  // execution_at column (the execute route follows the same rule). Writing execution_at
+  // unconditionally made every provider start fail on a canonical schema. Retry only a
+  // schema-cache rejection of that optional column, keeping the transition fence.
+  const canonical = { status: 'in_execution', deal_status: 'in_execution', executed_at: now, last_activity: now };
+  let result = await advance({ ...canonical, execution_at: now });
+  if (result.error?.code === 'PGRST204' && /'execution_at' column/.test(result.error.message ?? '')) {
+    result = await advance(canonical);
+  }
+  const { data: advanced, error } = result;
   if (error || !advanced) {
+    // A database control refusal (an exception code such as WISE_PROVIDER_EVIDENCE_REQUIRED) is
+    // distinct from a concurrent state change; operators need to know which one happened.
+    const control = error ? String(error.message ?? '').match(/^[A-Z][A-Z0-9_]{3,80}/)?.[0] : null;
     await writeTransitionReview(
       supabase,
       matterId,
       ronSessionId,
       providerEvent,
       current,
-      'Matter state changed before the provider transition completed'
+      error
+        ? `A database control refused the transition: ${control ?? 'UNCLASSIFIED_REFUSAL'}`
+        : 'Matter state changed before the provider transition completed'
     );
     return;
   }

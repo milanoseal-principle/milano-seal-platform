@@ -61,14 +61,14 @@ export const CUSTODY_EVENTS = {
 
 export type CustodyEvent = (typeof CUSTODY_EVENTS)[keyof typeof CUSTODY_EVENTS];
 
+// Must match custody_ledger_actor_type_check (001_initial_schema): any other value is refused
+// by the database and the event would only reach the activity-log fallback.
 export type ActorType =
   | "system"
   | "operator"
   | "courier"
   | "client"
-  | "notary"
-  | "state"
-  | "recipient";
+  | "alliance";
 
 export interface AppendInput {
   deal_id: string;

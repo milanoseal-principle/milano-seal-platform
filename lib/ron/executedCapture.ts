@@ -160,12 +160,14 @@ export async function captureExecutedRonDocuments(
       const custody = await appendLedger({
         deal_id: session.matter_id,
         event: CUSTODY_EVENTS.DOC_NOTARIZED,
-        actor_type: actor.source === 'bluenotary_webhook' ? 'notary' : 'operator',
+        // The custody ledger admits no 'notary' actor: provider-delivered artifacts are recorded by
+        // the Milano system (metadata names the provider source), operator retrievals by the operator.
+        actor_type: actor.source === 'bluenotary_webhook' ? 'system' : 'operator',
         actor_id: actor.actorId,
         method: 'remote_online_notarization',
         status: 'EXECUTED',
         notes: 'Executed RON artifact captured as a distinct immutable version.',
-        metadata: { ron_session_id: ronSessionId, ron_document_id: existingDoc.id, document_version_id: versionId, sha256, storage_path: storagePath },
+        metadata: { ron_session_id: ronSessionId, recorded_from: actor.source, ron_document_id: existingDoc.id, document_version_id: versionId, sha256, storage_path: storagePath },
       });
       if (custody?.hash) {
         await supabase
