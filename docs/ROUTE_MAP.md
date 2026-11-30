@@ -48,7 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
-741 source files (411 pages and 330 handlers).
+744 source files (411 pages and 333 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
@@ -220,10 +220,12 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/dashboard/matters/[id]/execution-intelligence` | API | GET | `app/api/dashboard/matters/[id]/execution-intelligence/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/execution-review` | API | POST | `app/api/dashboard/matters/[id]/execution-review/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/execution-truth` | API | PATCH | `app/api/dashboard/matters/[id]/execution-truth/route.ts` | L1 |
+| `/api/dashboard/matters/[id]/identifier-requirements` | API | GET | `app/api/dashboard/matters/[id]/identifier-requirements/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/institutional` | API | GET, POST | `app/api/dashboard/matters/[id]/institutional/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/mark-lost` | API | POST | `app/api/dashboard/matters/[id]/mark-lost/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/paper-out` | API | GET, POST | `app/api/dashboard/matters/[id]/paper-out/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/ron-posture` | API | PATCH | `app/api/dashboard/matters/[id]/ron-posture/route.ts` | L1 |
+| `/api/dashboard/matters/[id]/translations` | API | GET, POST | `app/api/dashboard/matters/[id]/translations/route.ts` | L1 |
 | `/api/dashboard/matters` | API | GET | `app/api/dashboard/matters/route.ts` | L1 |
 | `/api/dashboard/operational-log` | API | GET | `app/api/dashboard/operational-log/route.ts` | L1 |
 | `/api/dashboard/operator-intelligence` | API | GET | `app/api/dashboard/operator-intelligence/route.ts` | L1 |
@@ -275,6 +277,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/dashboard/state-authorities` | API | GET | `app/api/dashboard/state-authorities/route.ts` | L1 |
 | `/api/dashboard/summary` | API | GET | `app/api/dashboard/summary/route.ts` | L1 |
 | `/api/dashboard/top-stats` | API | GET | `app/api/dashboard/top-stats/route.ts` | L1 |
+| `/api/dashboard/translations/[jobId]` | API | POST | `app/api/dashboard/translations/[jobId]/route.ts` | L1 |
 | `/api/dashboard/trust-alerts` | API | GET | `app/api/dashboard/trust-alerts/route.ts` | L1 |
 | `/api/dashboard/va-tasks` | API | GET | `app/api/dashboard/va-tasks/route.ts` | L1 |
 | `/api/dashboard/va/tasks/assign` | API | POST | `app/api/dashboard/va/tasks/assign/route.ts` | L1 |

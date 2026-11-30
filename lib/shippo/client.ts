@@ -7,7 +7,7 @@ import type {
   ShippoTrackingStatus,
 } from "./types";
 
-const BASE = "https://api.goshippo.com";
+import { shippoBaseUrl } from "./base";
 const shippoApiVersion = process.env.SHIPPO_API_VERSION;
 
 function getKey(): string {
@@ -41,7 +41,7 @@ export async function shippoRequest<T>(
   body?: unknown,
   options: { timeoutMs?: number } = {}
 ): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetch(`${shippoBaseUrl()}${path}`, {
     method,
     ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}),
     headers: {

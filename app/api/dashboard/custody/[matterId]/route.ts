@@ -48,7 +48,7 @@ export async function POST(request:Request,{params}:{params:Promise<{matterId:st
    const {version}=await versionBytes(admin,matterId,input.version_id);if(version.file_hash!==input.expected_sha256)throw new GovernanceHTTPError('VERSION_CHANGED',409);
    const result=await admin.rpc('approve_document_version',{p_actor:actor.id,p_version:version.id,p_expected_hash:input.expected_sha256,p_reason:input.reason});if(result.error)throw Error('VERSION_REVIEW_NOT_CONFIRMED');return {ok:true};
   }
-  const form=await request.formData();const file=form.get('file');const stage=z.enum(['intake_upload','executed','apostille_packet','apostilled','final_packet']).parse(form.get('stage'));const id=z.string().uuid().parse(form.get('request_id'));const parent=z.string().uuid().nullable().parse(form.get('parent_id')||null);
+  const form=await request.formData();const file=form.get('file');const stage=z.enum(['intake_upload','executed','apostille_packet','apostilled','final_packet','translation']).parse(form.get('stage'));const id=z.string().uuid().parse(form.get('request_id'));const parent=z.string().uuid().nullable().parse(form.get('parent_id')||null);
   if(!(file instanceof File)||file.size===0||file.size>20*1024*1024)throw new GovernanceHTTPError('SUPPORTED_FILE_UNDER_20MB_REQUIRED',400);
   if(stage==='executed'&&(!['in_person','mobile'].includes(String(matter.data.execution_truth?.execution_method))||!matter.data.execution_truth?.review_confirmed_by||evaluatePaymentGate(matter.data)!=='PAYMENT_CONFIRMED'))throw new GovernanceHTTPError('IN_PERSON_EXECUTION_REVIEW_REQUIRED',409);
   if(stage!=='intake_upload'&&!parent)throw new GovernanceHTTPError('PARENT_VERSION_REQUIRED',400);if(parent)await versionBytes(admin,matterId,parent);

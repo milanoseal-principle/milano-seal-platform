@@ -9,6 +9,8 @@ import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
 import { exerciseRevokedAccountDenial } from "./revoked-account-denial.mjs";
 import { exerciseAllianceOperations } from "./alliance-operations.mjs";
 import { exerciseProfessionalOperations } from "./professional-operations.mjs";
+import { exerciseRonJourney, startSyntheticBlueNotary } from "./ron-journey.mjs";
+import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -82,6 +84,13 @@ assert.ok(["development", "production"].includes(appMode), "MILANO_ACCEPTANCE_AP
 
 // Synthetic, per-run cron secret so acceptance can invoke the real reconcile job.
 const cronSecret = randomUUID();
+// Loopback BlueNotary double with per-run synthetic credentials; the app never
+// reaches the real provider.
+const blueNotary = await startSyntheticBlueNotary();
+// Optional comma-separated operational stage filter for focused reruns; the
+// default runs every stage.
+const stageFilter = new Set((process.env.MILANO_ACCEPTANCE_STAGES ?? "").split(",").map(value => value.trim()).filter(Boolean));
+const runs = name => stageFilter.size === 0 || stageFilter.has(name);
 
 function appEnvironment() {
   return {
@@ -94,6 +103,7 @@ function appEnvironment() {
     NEXT_TELEMETRY_DISABLED: "1",
     MS_LOCAL_APPROVED_CHECKOUT: "true",
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
+    ...blueNotary.environment,
   };
 }
 
@@ -292,19 +302,38 @@ try {
   assert.ok(releaseUser.data.user?.id);
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
-  if (credentials.has("virtual-assistant") && credentials.has("va-management")) {
+  accountIds.set("release-founder", releaseUser.data.user.id);
+  // Corridor stages use their own Matters, so one failing does not hide the other's result.
+  const corridorFailures = [];
+  for (const [name, exercise] of [
+    ["ron-journey", () => exerciseRonJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, provider: blueNotary })],
+    ["italy-fulfillment", () => exerciseItalyFulfillment({ browser, origin: appOrigin, admin, credentials, evidence, users })],
+  ]) {
+    if (commercialOnly || !runs(name)) continue;
+    stage = name;
+    try {
+      await exercise();
+    } catch (error) {
+      corridorFailures.push({ name, error });
+    }
+  }
+  if (corridorFailures.length) {
+    stage = corridorFailures.map(failure => failure.name).join("+");
+    throw corridorFailures[0].error;
+  }
+  if (credentials.has("virtual-assistant") && credentials.has("va-management") && runs("va-task-lifecycle")) {
     stage = "va-task-lifecycle";
     await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users, cronSecret });
   }
-  if (credentials.has("alliance-partner")) {
+  if (credentials.has("alliance-partner") && runs("alliance-operations")) {
     stage = "alliance-operations";
     await exerciseAllianceOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
   }
-  if (credentials.has("professional")) {
+  if (credentials.has("professional") && runs("professional-operations")) {
     stage = "professional-operations";
     await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
   }
-  if (!commercialOnly) {
+  if (!commercialOnly && runs("revoked-account-denial")) {
     stage = "revoked-account-denial";
     await exerciseRevokedAccountDenial({ browser, origin: appOrigin, admin, matterId, evidence, namespace, sql, users });
   }
@@ -369,6 +398,7 @@ try {
     server.kill("SIGTERM");
     await once(server, "exit");
   }
+  await blueNotary.close();
   evidence.completedAt = new Date().toISOString();
   if (evidence.cleanupFailed) {
     evidence.result = "FAIL";
