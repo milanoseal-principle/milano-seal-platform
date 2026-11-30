@@ -90,6 +90,45 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
     const otherList = JSON.stringify(await (await otherSession.get(origin + "/api/professional/matters", { maxRedirects: 0 })).json());
     assert.ok(!otherList.includes(referred[0].deal_id), "cross-professional isolation");
 
+    evidence.professionalStage = "handoff-link";
+    const handoff = await post(professional, "/api/professional/handoff", { destination_country: "Italy", document_type: "Power of Attorney" });
+    assert.equal(handoff.status(), 200, `handoff → ${handoff.status()}`);
+    const { url, referral_reference: handoffRef } = await handoff.json();
+    const link = new URL(url);
+    assert.equal(link.pathname, "/intake");
+    assert.equal(link.searchParams.get("pro"), profileId);
+    assert.equal(link.searchParams.get("ref"), handoffRef);
+    assert.doesNotMatch(url, /@|client|email|phone/i, "the link carries no client facts");
+    assert.equal((await post(otherSession, "/api/professional/handoff", {})).status(), 200, "each professional issues its own links");
+
+    const clientSubmission = async (email, reference) => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      const data = { name: "Synthetic Handoff Client", email, document_type: "power of attorney", country: "Italy",
+        professional_profile_id: profileId, referral_reference: reference };
+      let response = await context.request.post(origin + "/api/intake", { data, timeout: 90000 });
+      if (response.status() === 428) response = await context.request.post(origin + "/api/intake", { data, timeout: 90000 });
+      assert.ok(response.ok(), `handoff intake → ${response.status()}`);
+      const { data: rows } = await admin.from("deals").select("id,deal_id,professional_profile_id,referral_source_type,referral_reference").eq("email", email);
+      assert.equal(rows.length, 1, "one Matter per handoff submission");
+      return rows[0];
+    };
+    const handedOff = await clientSubmission(`handoff-client.${randomUUID()}@example.invalid`, handoffRef);
+    assert.equal(handedOff.professional_profile_id, profileId, "signed handoff attributes the Matter");
+    assert.equal(handedOff.referral_reference, handoffRef);
+    assert.ok(String(handedOff.referral_source_type ?? "").length > 0, "referral source type recorded");
+    const tampered = handoffRef.slice(0, -1) + (handoffRef.endsWith("A") ? "B" : "A");
+    const forged = await clientSubmission(`forged-client.${randomUUID()}@example.invalid`, tampered);
+    assert.equal(forged.professional_profile_id, null, "a tampered reference fails closed to an unattributed Matter");
+    const tracked = JSON.stringify(await (await professional.get(origin + "/api/professional/matters", { maxRedirects: 0 })).json());
+    assert.ok(tracked.includes(handedOff.deal_id), "professional tracks the handed-off Matter");
+    assert.ok(!tracked.includes(forged.deal_id), "forged attribution is not visible to the professional");
+    const view = JSON.parse(tracked).matters.find(m => m.matterReference === handedOff.deal_id);
+    for (const field of ["stage", "nextAction", "paymentPosture", "executionPosture", "authenticationStage", "courierStage"]) {
+      assert.ok(typeof view[field] === "string" && view[field].length > 0, `status visibility: ${field}`);
+    }
+    assert.ok(!JSON.stringify(view).match(/\d+\.\d{2}/), "no amounts or margins in the professional view");
+
     evidence.professionalStage = "authority-denial";
     const matterBefore = await admin.from("deals").select("status,quote_approved_at,payment_confirmed").eq("id", referred[0].id).single();
     for (const [family, path, body] of [
@@ -108,6 +147,8 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
       registration: "public, idempotent per email", activation: "founder_admin only; professional self-activation denied",
       fixtures: ["profile linked to synthetic account in place of the emailed invite"],
       submission: "canonical intake, one Matter, attribution persisted, unpaid", tracking: "own referred Matter visible with disclaimer",
+      handoff: "signed link without client facts; client intake attributed; tampered reference unattributed and hidden",
+      statusVisibility: ["stage", "nextAction", "paymentPosture", "executionPosture", "authenticationStage", "courierStage"],
       isolation: ["unrelated client Matter hidden", "other professional cannot see it", "no internal financial fields"],
       authorityDenied: ["operator-quote", "release", "operator-matter-status", "financial-review"],
       result: "PASS",
