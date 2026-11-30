@@ -1,5 +1,5 @@
 #!/usr/bin/env -S node --import tsx
-import {writeFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync} from 'node:fs';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {certificationRun,isolatedCanonicalDatabase,wiseFixtures} from './shared.mjs';
@@ -41,5 +41,5 @@ try{
  await db.query("insert into policy_acceptances(policy_version_id,policy_type,version,content_sha256,effective_at,actor_user_id,matter_id,surface,required,idempotency_key) values($1,'TERMS_OF_SERVICE','SIM-RESTORE',$2,'2026-01-01',$3,$4,'simulation',true,$5)",[policy,'d'.repeat(64),actor,matter,'SIM-POLICY-'+policy]);
  await db.query("insert into referral_ledger(matter_id,source_type,attribution_status,utm_source) values($1,'utm','captured','simulation-only')",[matter]);
  await db.query('select queue_matter_notification($1,$2,$3,$4,null)',[matter,'intake_received','Synthetic restore notice','Simulation only; no provider transmission']);
- if(report.status==='PASS'){const archive=await db.dumpDataDir();const data=Buffer.from(await archive.arrayBuffer());report.synthetic_archive_sha256=createHash('sha256').update(data).digest('hex');writeFileSync('artifacts/certification/p22-synthetic-db.tar.gz',data);}
+ if(report.status==='PASS'){const archive=await db.dumpDataDir();const data=Buffer.from(await archive.arrayBuffer());report.synthetic_archive_sha256=createHash('sha256').update(data).digest('hex');mkdirSync('artifacts/certification',{recursive:true});writeFileSync('artifacts/certification/p22-synthetic-db.tar.gz',data);}
 }catch(error){report.status='FAIL';if(!report.failures.length)report.failures.push({id:'HARNESS',message:String(error.message).slice(0,240)});process.exitCode=1;console.error('P22 failed: '+report.failures.at(-1).message);}finally{await db?.close();run.save();console.log(`P22 ${report.status}: ${report.checks.filter(c=>c.status==='PASS').length} checks; live_certification=false.`);}

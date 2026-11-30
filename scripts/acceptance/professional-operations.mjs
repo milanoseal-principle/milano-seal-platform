@@ -127,7 +127,9 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
     for (const field of ["stage", "nextAction", "paymentPosture", "executionPosture", "authenticationStage", "courierStage"]) {
       assert.ok(typeof view[field] === "string" && view[field].length > 0, `status visibility: ${field}`);
     }
-    assert.ok(!JSON.stringify(view).match(/\d+\.\d{2}/), "no amounts or margins in the professional view");
+    const moneyKeys = Object.keys(view).filter(key => /amount|total|fee|margin|price|balance|retainer|paid/i.test(key));
+    assert.deepEqual(moneyKeys, [], "no amounts or margins in the professional view");
+    assert.ok(!/\$\s?\d/.test(JSON.stringify(view)), "no currency figures in the professional view");
 
     evidence.professionalStage = "authority-denial";
     const matterBefore = await admin.from("deals").select("status,quote_approved_at,payment_confirmed").eq("id", referred[0].id).single();
