@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { recordSecurityEvent } from "@/lib/security/security-events";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const role = user.app_metadata?.role ?? user.app_metadata?.role;
+  const role = await resolveServerRole(user);
   if (role !== "founder_admin") {
     await recordSecurityEvent({
       event_name: "ADMIN_ACTION_DENIED",

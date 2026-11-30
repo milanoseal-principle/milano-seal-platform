@@ -525,6 +525,14 @@ export async function POST(
       const reviewRowId = (reviewDeal as { id?: string })?.id;
       if (reviewRowId) {
         void notifyClient(reviewRowId, "intake_received").catch(() => {});
+      } else {
+        // The Matter persisted but its writer returned no canonical UUID.
+        // logActivity resolves the readable reference; surface the gap here.
+        console.error("[intake] persisted review Matter returned no canonical id", {
+          correlationId,
+          stage,
+          dealId: persistedDealId,
+        });
       }
       void logActivity({
         deal_id: reviewRowId ?? null,
@@ -533,7 +541,7 @@ export async function POST(
         detail: `Intake captured — execution review required · ${country} · ${reviewReasons.join(", ")}`,
         meta: {
           source,
-          matter_reference: deal_id,
+          matter_reference: persistedDealId ?? deal_id,
           execution_truth: executionTruth,
           execution_review_required: true,
           reasons: reviewReasons,
@@ -1111,7 +1119,7 @@ export async function POST(
         detail: `Intake captured · ${finalLane} lane · $${effectiveTotal} · ${country} · ${originAuthorityLabel}`,
         meta: {
           source,
-          matter_reference: deal_id,
+          matter_reference: persistedDealId ?? deal_id,
           lane: finalLane,
           execution_truth: executionTruth,
           original_total: pricing.total,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +12,7 @@ async function requireFounderAdmin() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
   const role =
-    (user.app_metadata?.role as string | undefined) ??
-    (user.app_metadata?.role as string | undefined) ??
-    "";
+    await resolveServerRole(user);
   if (role !== "founder_admin") return null;
   return { user, role };
 }
@@ -23,9 +22,7 @@ async function requireDashboardRead() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
   const role =
-    (user.app_metadata?.role as string | undefined) ??
-    (user.app_metadata?.role as string | undefined) ??
-    "";
+    await resolveServerRole(user);
   if (!ADMIN_ROLES.has(role)) return null;
   return { user, role };
 }

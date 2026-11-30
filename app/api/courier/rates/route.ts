@@ -9,6 +9,7 @@ import {
   ShippoParcel,
   NormalizedRate,
 } from "@/lib/shippo";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
   }
 
   const role =
-    ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+    await resolveServerRole(user);
 
   if (!ALLOWED_ROLES.has(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

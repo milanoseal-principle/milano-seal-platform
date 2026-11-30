@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { NextRequest, NextResponse } from "next/server";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +35,7 @@ export async function GET(
   }
 
   const role =
-    ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+    await resolveServerRole(user);
 
   if (!ALLOWED_ROLES.has(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -89,7 +90,7 @@ export async function PUT(
   }
 
   const role =
-    ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+    await resolveServerRole(user);
 
   if (!ALLOWED_ROLES.has(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

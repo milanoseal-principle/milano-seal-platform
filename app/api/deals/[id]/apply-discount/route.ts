@@ -6,6 +6,7 @@ import {
   applyDiscountToMatter,
   removeDiscountFromMatter,
 } from "@/src/features/discounts/discountService";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -28,7 +29,7 @@ async function authorize(
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, actorEmail: null };
 
-  const role = user.app_metadata?.role as string | undefined;
+  const role = await resolveServerRole(user);
   if (role && OPERATOR_ROLES.has(role)) {
     return { ok: true, actorEmail: user.email ?? user.id };
   }

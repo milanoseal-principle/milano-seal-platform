@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isOperatorOrFounder } from "@/lib/security/access-control";
 import { summarizeProfessionalAttribution } from "@/lib/professional/attribution";
 import { PROFESSIONAL_PROFILE_COLUMNS } from "@/lib/professional/server";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ export async function GET() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user || !isOperatorOrFounder(user.app_metadata?.role as string | undefined)) {
+  if (!user || !isOperatorOrFounder(await resolveServerRole(user))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

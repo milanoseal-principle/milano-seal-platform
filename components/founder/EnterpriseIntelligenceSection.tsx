@@ -27,6 +27,7 @@ export function EnterpriseIntelligenceSection({
   relationship = null,
   capacity = null,
   integration = null,
+  financialAuthority = "enterprise_snapshot",
 }: {
   matters?: CanonicalMatterRecord[];
   integrationEvents?: CanonicalIntegrationEvent[];
@@ -36,6 +37,12 @@ export function EnterpriseIntelligenceSection({
   matterState?: MatterStateSnapshot | null;
   /** Precomputed, server-derived verified-revenue snapshot (no raw records). */
   revenue?: MatterPerformanceSnapshot | null;
+  /**
+   * Which read model owns financial figures on this surface. When the page
+   * renders the canonical Financial Portfolio ("financial_portfolio"), this
+   * section must not show a second, competing set of revenue tiles.
+   */
+  financialAuthority?: "enterprise_snapshot" | "financial_portfolio";
   /** Precomputed, server-derived organization inventory snapshot (no raw records). */
   organizations?: OrganizationInventorySnapshot | null;
   /** Precomputed, server-derived relationship snapshot (no raw records). */
@@ -56,9 +63,10 @@ export function EnterpriseIntelligenceSection({
     s?.evidenceStatus === "verified" || s?.evidenceStatus === "verified_with_limitations";
   const revInsufficient = !hasData(rev);
   const insufficient = !hasData(snapshot);
+  const portfolioOwnsFinancials = financialAuthority === "financial_portfolio";
   const unavailable =
     matterState?.evidenceStatus === "unavailable" ||
-    rev.evidenceStatus === "unavailable" ||
+    (!portfolioOwnsFinancials && rev.evidenceStatus === "unavailable") ||
     organizations?.evidenceStatus === "unavailable" ||
     relationship?.evidenceStatus === "unavailable" ||
     capacity?.evidenceStatus === "unavailable" ||
@@ -66,16 +74,28 @@ export function EnterpriseIntelligenceSection({
   const money = (n: number, ccy: string | null) =>
     new Intl.NumberFormat("en-US", { style: "currency", currency: ccy || "USD", maximumFractionDigits: 0 }).format(n);
 
+  const revenueTiles: Array<{ label: string; value: string; note?: string; empty?: boolean }> = portfolioOwnsFinancials
+    ? [
+        {
+          label: "Financial Figures",
+          value: "Financial Portfolio",
+          note: "Single canonical source: settlement evidence, currency-separated",
+        },
+      ]
+    : [
+        { label: "Verified Paid Matters", value: String(rev.verifiedMatterVolume), empty: revInsufficient },
+        {
+          label: "Verified Revenue",
+          value: rev.verifiedRevenue == null ? "—" : money(rev.verifiedRevenue, rev.currency),
+          note: "Confirmed payment evidence only",
+          empty: revInsufficient,
+        },
+        { label: "Complimentary Matters", value: String(rev.complimentaryMatterVolume), note: "$0 verified revenue", empty: revInsufficient },
+        { label: "Forecast", value: rev.forecastRevenue == null ? "—" : money(rev.forecastRevenue, rev.currency), note: "Separate from verified" },
+      ];
+
   const tiles: Array<{ label: string; value: string; note?: string; empty?: boolean }> = [
-    { label: "Verified Paid Matters", value: String(rev.verifiedMatterVolume), empty: revInsufficient },
-    {
-      label: "Verified Revenue",
-      value: rev.verifiedRevenue == null ? "—" : money(rev.verifiedRevenue, rev.currency),
-      note: "Confirmed payment evidence only",
-      empty: revInsufficient,
-    },
-    { label: "Complimentary Matters", value: String(rev.complimentaryMatterVolume), note: "$0 verified revenue", empty: revInsufficient },
-    { label: "Forecast", value: rev.forecastRevenue == null ? "—" : money(rev.forecastRevenue, rev.currency), note: "Separate from verified" },
+    ...revenueTiles,
     {
       label: "Organizations",
       value: organizations ? String(organizations.totalOrganizations) : "0",

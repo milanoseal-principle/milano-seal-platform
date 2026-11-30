@@ -401,17 +401,84 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(entries.length, 2);
     assert.ok(entries.every(entry => entry.released && entry.delivery === "delivered" &&
       entry.projection.outstandingCents === offer.final_balance_cents));
+    const administrator = credentials.has("administrator") ? await login("administrator") : null;
     const reviewRequest = { action: "review_final_balance", eventId: entries[0].id, disposition: "escalated",
       notes: "Synthetic finance escalation; replacement remains under review." };
+    // Denials: unauthorized roles, unknown events and cross-origin submissions.
     assert.equal((await post(client, replacementReviewPath, reviewRequest)).status(), 403);
-    assert.equal((await post(founder, replacementReviewPath, reviewRequest)).status(), 201);
-    assert.equal((await post(founder, replacementReviewPath, reviewRequest)).status(), 200);
-    assert.equal((await post(founder, replacementReviewPath, { ...reviewRequest, notes: "conflicting replay" })).status(), 409);
+    assert.equal((await post(operator, replacementReviewPath, reviewRequest)).status(), 403);
+    assert.equal((await operator.get(origin + replacementReviewPath, { maxRedirects: 0 })).status(), 403);
+    assert.equal((await post(founder, replacementReviewPath, { ...reviewRequest, eventId: randomUUID() })).status(), 404);
+    assert.equal((await founder.post(origin + replacementReviewPath, {
+      headers: { origin: "https://attacker.example" }, data: reviewRequest, maxRedirects: 0,
+    })).status(), 403);
+    // Concurrent conflicting submissions by two authorized reviewers: exactly one is recorded.
+    const contenders = administrator
+      ? [[founder, reviewRequest], [administrator, { ...reviewRequest, disposition: "reviewed", notes: "Concurrent administrator finding." }]]
+      : [[founder, reviewRequest], [founder, { ...reviewRequest, notes: "Concurrent conflicting finding." }]];
+    const raced = await Promise.all(contenders.map(([session, body]) => post(session, replacementReviewPath, body)));
+    const statuses = raced.map(response => response.status());
+    assert.deepEqual([...statuses].sort(), [201, 409], "one concurrent review wins, the other conflicts");
+    const [winner, winningBody] = contenders[statuses.indexOf(201)];
+    const [loser, losingBody] = contenders[statuses.indexOf(409)];
+    assert.equal((await post(winner, replacementReviewPath, winningBody)).status(), 200, "compatible replay");
+    assert.equal((await post(loser, replacementReviewPath, losingBody)).status(), 409, "conflicting replay");
+    const recorded = await admin.from("matter_evidence_ledger").select("id,new_value", { count: "exact" })
+      .eq("source", "wise-final-balance-review").eq("source_reference", reviewRequest.eventId);
+    assert.equal(recorded.error, null);
+    assert.equal(recorded.count, 1, "exactly one append-only finding");
+    assert.deepEqual(recorded.data[0].new_value, { disposition: winningBody.disposition, notes: winningBody.notes });
     const refreshedQueue = await json(await founder.get(origin + replacementReviewPath), "reload replacement review queue");
     const savedReview = refreshedQueue.replacementReviews.find(entry => entry.id === reviewRequest.eventId);
-    assert.equal(savedReview.review.new_value.disposition, "escalated");
+    assert.equal(savedReview.review.new_value.disposition, winningBody.disposition);
+    assert.equal(savedReview.unresolved, true);
     assert.equal(savedReview.projection.financiallyCleared, false);
     assert.equal(savedReview.projection.replacementReviewRequired, true);
+    assert.equal(savedReview.projection.instruction, null, "review never creates a payment instruction");
+    evidence.replacementReviewApi = {
+      unauthorizedDenied: ["client", "operator"], unknownEventDenied: true, crossOriginDenied: true,
+      concurrentReviewers: administrator ? ["founder", "administrator"] : ["founder", "founder"],
+      concurrentOutcome: "one-recorded-one-conflict", persistedFindings: 1,
+    };
+
+    // Actual browser submission of the second finding at mobile width, then reload persistence.
+    if (administrator) {
+      evidence.commercialStage = "replacement-review-browser";
+      const adminContext = contexts[contexts.length - 1];
+      const reviewPage = await adminContext.newPage();
+      await reviewPage.setViewportSize({ width: 390, height: 844 });
+      const opened = await reviewPage.goto(origin + "/dashboard/payments/reconciliation", { waitUntil: "domcontentloaded" });
+      assert.equal(opened?.status(), 200);
+      const pending = reviewPage.locator("article").filter({ has: reviewPage.getByRole("button", { name: "Save review" }) });
+      await pending.first().waitFor({ state: "visible", timeout: 90000 });
+      assert.equal(await pending.count(), 1, "only the unreviewed event offers a review form");
+      // The Disposition label wraps a select whose option reads "Record findings",
+      // so address both controls by role rather than by label substring.
+      await pending.getByRole("combobox").selectOption("reviewed");
+      await pending.getByRole("textbox", { name: "Findings", exact: true }).fill("Browser-recorded synthetic finding; collection remains unauthorized.");
+      const [submitted] = await Promise.all([
+        reviewPage.waitForResponse(response => new URL(response.url()).pathname === replacementReviewPath &&
+          response.request().method() === "POST"),
+        pending.getByRole("button", { name: "Save review" }).click(),
+      ]);
+      assert.equal(submitted.status(), 201);
+      await reviewPage.getByText("Findings recorded · financial state unresolved", { exact: true }).nth(1)
+        .waitFor({ state: "visible", timeout: 90000 });
+      await reviewPage.reload({ waitUntil: "domcontentloaded" });
+      const persistedMarkers = reviewPage.getByText("Findings recorded · financial state unresolved", { exact: true });
+      await persistedMarkers.nth(1).waitFor({ state: "visible", timeout: 90000 });
+      assert.equal(await persistedMarkers.count(), 2, "both findings persist after reload and stay unresolved");
+      assert.equal(await reviewPage.getByRole("button", { name: "Save review" }).count(), 0);
+      const overflow = await reviewPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, "no horizontal overflow at 390px");
+      const browserFinding = await admin.from("matter_evidence_ledger").select("actor_id,new_value")
+        .eq("source", "wise-final-balance-review").eq("source_reference", entries[1].id).single();
+      assert.equal(browserFinding.error, null);
+      assert.equal(browserFinding.data.new_value.disposition, "reviewed");
+      await reviewPage.close();
+      evidence.replacementReviewBrowser = { role: "administrator", viewport: "390x844", submitted: 201,
+        reloadPersisted: true, unresolvedAfterReview: true, horizontalOverflow: false };
+    }
     evidence.commercialStage = "founder-financial-portfolio";
     const founderPage = await contexts[0].newPage();
     const dashboard = await founderPage.goto(origin + "/dashboard/founder", { waitUntil: "domcontentloaded" });

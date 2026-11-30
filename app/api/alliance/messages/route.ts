@@ -2,6 +2,7 @@ import { resolveAlliancePartner } from "@/lib/alliance/partnerContext";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 async function resolvePartner(): Promise<{ partnerId: string } | null> {
   const supabase = await createClient();
@@ -12,9 +13,7 @@ async function resolvePartner(): Promise<{ partnerId: string } | null> {
   if (!user) return null;
 
   const role =
-    (user.app_metadata?.role as string | undefined) ??
-    (user.app_metadata?.role as string | undefined) ??
-    "";
+    await resolveServerRole(user);
 
   const allowed = ["founder_admin", "alliance", "alliance_partner", "alliance_member"];
   if (!allowed.includes(role)) return null;

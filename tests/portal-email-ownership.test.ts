@@ -48,6 +48,9 @@ function fixture(overrides: Partial<User> = {}) {
           auth: { getUser: async () => ({ data: { user } }) },
         }) as unknown as Awaited<ReturnType<typeof createClient>>,
       admin: () => admin as unknown as ReturnType<typeof createAdminClient>,
+      // Mirrors resolveServerRole for the fixture user (no Auth admin API in this unit test).
+      resolveRole: async (u: { app_metadata?: Record<string, unknown> }) =>
+        u.app_metadata?.disabled === true ? "" : String(u.app_metadata?.role ?? ""),
     },
   };
 }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { CERTIFICATION_STEPS, computeCertificationStatus } from "@/lib/alliance/partnerCertification";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +12,7 @@ async function getAuthUser() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
   const role =
-    (user.app_metadata?.role as string | undefined) ??
-    (user.app_metadata?.role as string | undefined) ??
-    "";
+    await resolveServerRole(user);
   if (!ALLIANCE_ROLES.includes(role)) return null;
   return { user, supabase };
 }

@@ -5,6 +5,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
+import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
+import { exerciseRevokedAccountDenial } from "./revoked-account-denial.mjs";
+import { exerciseAllianceOperations } from "./alliance-operations.mjs";
+import { exerciseProfessionalOperations } from "./professional-operations.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -62,13 +66,22 @@ const namespace = randomUUID();
 const clientEmail = `client.${namespace}@example.invalid`;
 const users = [];
 const credentials = new Map();
+const accountIds = new Map();
+const operationalRoles = new Set(["administrator", "virtual-assistant", "va-management", "alliance-partner", "professional"]);
 let browser;
 let server;
 let bucket;
 let stage = "startup";
+// Sanitized failure context: never credentials, cookies, tokens or form input.
+const diag = { role: null, httpStatus: null, path: null };
 
-function startApp() {
-  const env = {
+// "development" (default) runs next dev; "production" builds and serves with
+// next start so acceptance is not limited to dev-server compilation behavior.
+const appMode = process.env.MILANO_ACCEPTANCE_APP_MODE ?? "development";
+assert.ok(["development", "production"].includes(appMode), "MILANO_ACCEPTANCE_APP_MODE must be development or production");
+
+function appEnvironment() {
+  return {
     PATH: process.env.PATH,
     NEXT_PUBLIC_SUPABASE_URL: dbOrigin.origin,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: anonKey,
@@ -78,8 +91,21 @@ function startApp() {
     MS_LOCAL_APPROVED_CHECKOUT: "true",
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
   };
-  return spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "3187"], {
-    env, stdio: "ignore",
+}
+
+function buildApp() {
+  // Loopback-only bindings are baked into the production bundle; no hosted
+  // project or production origin can be reached from this build.
+  execFileSync(process.execPath, ["scripts/generate-command-center-workbook-intelligence.mjs"], { stdio: "ignore" });
+  execFileSync(process.execPath, ["scripts/build.mjs"], {
+    env: { ...appEnvironment(), NODE_ENV: "production" }, stdio: "ignore", maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+function startApp() {
+  const command = appMode === "production" ? "start" : "dev";
+  return spawn(process.execPath, ["node_modules/next/dist/bin/next", command, "--hostname", "127.0.0.1", "--port", "3187"], {
+    env: { ...appEnvironment(), ...(appMode === "production" ? { NODE_ENV: "production" } : {}) }, stdio: "ignore",
   });
 }
 
@@ -114,6 +140,11 @@ try {
   assert.ok(download.error, "Anonymous request accessed the private fixture");
   evidence.privateStorageAnonymousDenial = true;
 
+  evidence.appMode = appMode;
+  if (appMode === "production") {
+    stage = "application-build";
+    buildApp();
+  }
   stage = "application-start";
   server = startApp();
   for (let attempt = 0; ; attempt++) {
@@ -151,6 +182,7 @@ try {
 
   for (const [label, role, home, target, denied] of selectedWorkspaces) {
     const result = { role: label, passedAssertions: 0, result: "FAIL" };
+    Object.assign(diag, { role: label, httpStatus: null, path: null });
     evidence.roles.push(result);
     stage = "provision-user";
     const email = `${label}.${namespace}@example.invalid`;
@@ -160,7 +192,8 @@ try {
     });
     assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
     users.push(created.data.user.id);
-    if (commercialRoles.has(label)) credentials.set(label, { email, password });
+    if (commercialRoles.has(label) || operationalRoles.has(label)) credentials.set(label, { email, password });
+    accountIds.set(label, created.data.user.id);
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
@@ -168,6 +201,10 @@ try {
         return origin === appOrigin || origin === dbOrigin.origin ? route.continue() : route.abort();
       });
       const page = await context.newPage();
+      page.on("framenavigated", frame => { if (frame === page.mainFrame()) diag.path = new URL(frame.url()).pathname; });
+      page.on("response", response => {
+        if (new URL(response.url()).pathname === "/api/auth/login") diag.httpStatus = response.status();
+      });
       stage = "browser-login";
       let login;
       if (commercialOnly) {
@@ -251,16 +288,63 @@ try {
   assert.ok(releaseUser.data.user?.id);
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
-  stage = "commercial-checkout";
-  await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
+  if (credentials.has("virtual-assistant") && credentials.has("va-management")) {
+    stage = "va-task-lifecycle";
+    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
+  if (credentials.has("alliance-partner")) {
+    stage = "alliance-operations";
+    await exerciseAllianceOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
+  if (credentials.has("professional")) {
+    stage = "professional-operations";
+    await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
+  if (!commercialOnly) {
+    stage = "revoked-account-denial";
+    await exerciseRevokedAccountDenial({ browser, origin: appOrigin, admin, matterId, evidence, namespace, sql, users });
+  }
+  if (appMode === "production") {
+    // A production build must keep the local synthetic checkout closed: the
+    // approved-checkout surface is only enabled for isolated development or an
+    // explicit hosted activation. Verify the gate instead of bypassing it.
+    stage = "production-checkout-gate";
+    const gateContext = await browser.newContext();
+    try {
+      const signedIn = await gateContext.request.post(appOrigin + "/api/auth/login", {
+        headers: { origin: appOrigin }, data: credentials.get("client"), maxRedirects: 0,
+      });
+      assert.equal(signedIn.status(), 200);
+      const offer = await gateContext.request.get(
+        appOrigin + `/api/portal/me/policy-acceptance?surface=client_quote_acceptance&deal_id=${matterId}`, { maxRedirects: 0 });
+      assert.equal(offer.status(), 404, "production build must not expose the local approved checkout");
+      evidence.productionCheckoutGate = "closed_as_required";
+    } finally {
+      await gateContext.close();
+    }
+  } else {
+    stage = "commercial-checkout";
+    await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
+  }
   evidence.result = "PASS";
 } catch (error) {
   evidence.result = "FAIL";
   evidence.failedStage = stage;
+  evidence.failureContext = {
+    stage, role: diag.role, loginHttpStatus: diag.httpStatus, navigationPath: diag.path,
+    errorCategory: error?.name === "TimeoutError" ? "timeout"
+      : error?.code === "ERR_ASSERTION" ? "assertion" : error instanceof Error ? error.name : "unknown",
+    candidateSha: evidence.sourceSha,
+  };
   // Exception messages from browser actions can contain credential-bearing input.
   // Retain only the explicitly generated migration diagnostic and current role.
   if (error instanceof Error && error.message.startsWith("Canonical migration failed")) {
     evidence.failedMigration = error.message;
+  }
+  // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
+  // selectors and synthetic text, never credentials.
+  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
+    evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;
 } finally {

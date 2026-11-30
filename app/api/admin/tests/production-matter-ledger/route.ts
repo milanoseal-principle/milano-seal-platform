@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { appendLedger, CUSTODY_EVENTS } from "@/lib/custodyLedger";
 import { isFounderAdmin } from "@/lib/security/access-control";
 import { performFinalRelease } from "@/lib/release/performFinalRelease";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
     if (!user) {
       return NextResponse.json({ ok: false, code: "UNAUTHORIZED" }, { status: 401 });
     }
-    const role = user.app_metadata?.role ?? user.app_metadata?.role;
+    const role = await resolveServerRole(user);
     if (!isFounderAdmin(role)) {
       return NextResponse.json({ ok: false, code: "FOUNDER_ONLY" }, { status: 403 });
     }

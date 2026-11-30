@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
 
 export const runtime = "nodejs";
 
 // GET /api/admin/operators — list all operator profiles
 export async function GET(req: NextRequest) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const admin = createAdminClient();
   const status = req.nextUrl.searchParams.get("status");
 
@@ -32,6 +36,9 @@ export async function GET(req: NextRequest) {
 
 // POST /api/admin/operators — create a new operator profile
 export async function POST(req: NextRequest) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const admin = createAdminClient();
 
   let body: Record<string, unknown>;

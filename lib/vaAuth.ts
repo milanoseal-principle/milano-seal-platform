@@ -22,6 +22,16 @@ export function isVARole(role: string): boolean {
   return FOUNDER_PREVIEW_ROLES.has(role) || VA_ROLES.has(role);
 }
 
+/** An account that can be assigned VA work (excludes founder/admin preview access). */
+export function isVAWorkerRole(role: string): boolean {
+  return VA_ROLES.has(role) && role !== "va_manager";
+}
+
+/** May review, request corrections on, and reassign VA work. */
+export function isVASupervisorRole(role: string): boolean {
+  return role === "va_manager" || role === "founder_admin" || role === "admin_operator";
+}
+
 export async function requireVAAccess(): Promise<{
   userId: string;
   role: string;
