@@ -1,3 +1,4 @@
+import { loadReplacementReviews, recordReplacementReview } from "@/lib/financial/replacementReview";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -31,16 +32,16 @@ export async function GET() {
   if ("error" in auth) return auth.error;
 
   const admin = createAdminClient();
-  const { data, error } = await admin
+  const [{ data, error }, replacementReviews] = await Promise.all([admin
     .from("wise_reconciliation_exceptions")
     .select("id,deal_id,matter_reference,status,reason,severity,scheduling_authorized,payment_observed_at,provider_resource_id,amount_due,currency,attempt_count,first_detected_at,last_detected_at,next_action,resolution,resolved_at,updated_at")
     .order("status", { ascending: true })
     .order("severity", { ascending: true })
     .order("last_detected_at", { ascending: false })
-    .limit(200);
+    .limit(200), loadReplacementReviews(admin)]);
 
-  if (error) return NextResponse.json({ error: "EXCEPTION_READ_FAILED" }, { status: 503 });
-  return NextResponse.json({ ok: true, exceptions: data ?? [] });
+  if (error || replacementReviews === null) return NextResponse.json({ error: "EXCEPTION_READ_FAILED" }, { status: 503 });
+  return NextResponse.json({ ok: true, exceptions: data ?? [], replacementReviews }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(req: NextRequest) {
@@ -53,6 +54,21 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "INVALID_JSON" }, { status: 400 });
   }
+
+  if (body.action === "review_final_balance") {
+    if (req.headers.get("origin") !== new URL(req.url).origin || req.headers.get("sec-fetch-site") === "cross-site") {
+      return NextResponse.json({ error: "SAME_ORIGIN_REQUIRED" }, { status: 403 });
+    }
+    const { eventId, disposition } = body;
+    const notes = typeof body.notes === "string" ? body.notes.trim() : "";
+    if (typeof eventId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(eventId) ||
+        (disposition !== "reviewed" && disposition !== "escalated") || !notes || notes.length > 1000) {
+      return NextResponse.json({ error: "INVALID_REVIEW" }, { status: 400 });
+    }
+    const result = await recordReplacementReview(createAdminClient(), eventId, auth.user.id, { disposition, notes });
+    return NextResponse.json({ ok: result.status < 300 }, { status: result.status });
+  }
+
 
   const matterId = String(body.matterId ?? "").trim();
   const paymentReference = String(body.paymentReference ?? "").trim();
