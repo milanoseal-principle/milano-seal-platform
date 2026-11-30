@@ -163,16 +163,25 @@ export function finalPaymentSatisfied(matter: LogisticsMatterFacts): boolean {
   return stateIndex(matter.state) >= stateIndex("final_payment_confirmed");
 }
 
-/** Canonical release gate: ready_for_release (or later) and not frozen. */
+// deals.status holds the canonical 12-state machine (lib/stateMachine.ts), in which a released
+// Matter is still in_execution or apostille_processing; the design states indexed below
+// (apostille_received, ready_for_release) never occur there, so these gates could never pass for a
+// real Matter. is_paid_and_released is set only by record_document_release, which already
+// enforces verified settlement with zero balance, the approved apostille lineage when one is
+// required, and the destination identifier lock, so it is the canonical release evidence.
+
+/** Canonical release gate: a recorded governed release (or a design state at/after ready_for_release), never frozen. */
 export function releaseGateSatisfied(matter: LogisticsMatterFacts): boolean {
   if (matter.releaseFrozen === true) return false;
+  if (matter.isPaidAndReleased === true) return true;
   if (!matter.state || NON_PROGRESS_STATES.has(matter.state)) return false;
   return stateIndex(matter.state) >= stateIndex("ready_for_release");
 }
 
-/** Authentication completion from the operator-governed Matter state. */
+/** Authentication completion: not required, proven by the governed release, or a design state at/after apostille_received. */
 export function authenticationComplete(matter: LogisticsMatterFacts): boolean {
   if (matter.apostilleRequired === false) return true;
+  if (matter.isPaidAndReleased === true && matter.releaseFrozen !== true) return true;
   if (!matter.state || NON_PROGRESS_STATES.has(matter.state)) return false;
   return stateIndex(matter.state) >= stateIndex("apostille_received");
 }

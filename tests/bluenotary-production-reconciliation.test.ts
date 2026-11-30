@@ -61,7 +61,10 @@ test('same Matter signer state and document package are seeded into the existing
   assert.match(sessions, /state: s\.state/);
   assert.match(sessions, /from\('files'\)/);
   assert.match(sessions, /from\('ron_documents'\)\.insert/);
-  assert.match(sessions, /storage_bucket: 'deal-documents'/);
+  // The bucket comes from each file's intake version (portal uploads live in 'documents');
+  // 'deal-documents' remains the default only when no version evidence exists.
+  assert.match(sessions, /resolveSourceBuckets\(matterFiles/);
+  assert.match(sessions, /storage_bucket: buckets\.get\(file\.id\) \?\? 'deal-documents'/);
 });
 
 test('RON document transfer reads the canonical private Matter bucket', () => {

@@ -107,7 +107,8 @@ export async function POST(req: NextRequest) {
         await appendLedger({
           deal_id: d.id,
           event: CUSTODY_EVENTS.DOC_SIGNED,
-          actor_type: "recipient",
+          // Carrier-reported recipient signature; the ledger has no "recipient" actor type.
+          actor_type: "courier",
           location: "Destination",
           method: "signature",
           status: "signed",

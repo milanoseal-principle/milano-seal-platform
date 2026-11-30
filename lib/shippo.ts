@@ -1,4 +1,4 @@
-const BASE = "https://api.goshippo.com";
+import { shippoBaseUrl } from "./shippo/base";
 
 export interface ShippoAddress {
   name: string;
@@ -83,7 +83,7 @@ export async function createShipment({
   to: ShippoAddress;
   parcel: ShippoParcel;
 }): Promise<ShippoShipment> {
-  const res = await fetch(`${BASE}/shipments/`, {
+  const res = await fetch(`${shippoBaseUrl()}/shipments/`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({
@@ -103,7 +103,7 @@ export async function createShipment({
 export async function buyLabel(
   rate_object_id: string,
 ): Promise<ShippoTransaction> {
-  const res = await fetch(`${BASE}/transactions/`, {
+  const res = await fetch(`${shippoBaseUrl()}/transactions/`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({
@@ -124,7 +124,7 @@ export async function track(
   tracking_number: string,
 ): Promise<ShippoTrack> {
   const res = await fetch(
-    `${BASE}/tracks/${carrier.toLowerCase()}/${encodeURIComponent(
+    `${shippoBaseUrl()}/tracks/${carrier.toLowerCase()}/${encodeURIComponent(
       tracking_number,
     )}`,
     { headers: headers() },
@@ -139,7 +139,7 @@ export async function track(
 export async function validateAddress(
   addr: ShippoAddress,
 ): Promise<{ is_valid: boolean; messages?: { text: string }[] }> {
-  const res = await fetch(`${BASE}/addresses/`, {
+  const res = await fetch(`${shippoBaseUrl()}/addresses/`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ ...addr, validate: true }),

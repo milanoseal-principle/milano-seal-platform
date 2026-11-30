@@ -289,6 +289,16 @@ test("17. final shipment before the release gate → blocked", () => {
   assert.match(dispatch, /Final legs re-check the release \/ payment gates/);
 });
 
+test("17b. a canonical released Matter (still in_execution) may ship its final leg; frozen never", () => {
+  const released = matter("in_execution", { isPaidAndReleased: true });
+  assert.equal(evaluateShipmentLegReadiness(input({ legType: "final_international", destination: italy, matter: released, operatorRequest: { releaseActionConfirmed: true } })).allowed, true);
+  const frozen = matter("in_execution", { isPaidAndReleased: true, releaseFrozen: true });
+  assert.equal(evaluateShipmentLegReadiness(input({ legType: "final_international", destination: italy, matter: frozen, operatorRequest: { releaseActionConfirmed: true } })).allowed, false);
+  const unreleased = matter("in_execution");
+  assert.equal(evaluateShipmentLegReadiness(input({ legType: "final_international", destination: italy, matter: unreleased, operatorRequest: { releaseActionConfirmed: true } })).allowed, false);
+  assert.equal(evaluateShipmentLegReadiness(input({ legType: "final_international", destination: italy, matter: released, operatorRequest: {} })).code, "OPERATOR_REQUEST_REQUIRED");
+});
+
 test("18. final shipment before the required Wise final payment → blocked", () => {
   const result = evaluateShipmentLegReadiness(
     input({ legType: "final_to_client", destination: milano, matter: matter("final_balance_due", { apostilleRequired: false }), operatorRequest: { releaseActionConfirmed: true } }),

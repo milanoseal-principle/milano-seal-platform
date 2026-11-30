@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireDashboardAccess } from '@/lib/dashboardAuth';
 import { createBlueNotarySession } from '@/lib/bluenotary/client';
-import { assertCanCreateRONSession } from '@/lib/bluenotary/guards';
+import { assertCanCreateRONSession, RONGuardError } from '@/lib/bluenotary/guards';
 import { buildSessionPayload, buildNotarizationId } from '@/lib/bluenotary/session';
 import { redactBNPayload } from '@/lib/bluenotary/redaction';
+import { resolveSourceBuckets } from '@/lib/ron/sourceBucket';
 import {
   documentPreflightPosture,
   evaluateRonProviderCapability,
@@ -193,6 +194,12 @@ export async function POST(request: NextRequest) {
       .order('created_at', { ascending: true });
 
     if (matterFiles?.length) {
+      const { data: intakeVersions } = await supabase
+        .from('document_versions')
+        .select('metadata, storage_path')
+        .eq('matter_id', matter_id)
+        .eq('stage', 'intake_upload');
+      const buckets = resolveSourceBuckets(matterFiles, intakeVersions ?? []);
       await supabase.from('ron_documents').insert(
         matterFiles.map((file) => ({
           ron_session_id: ronSession.id,
@@ -200,7 +207,7 @@ export async function POST(request: NextRequest) {
           document_id: file.id,
           document_name: file.name,
           document_type: matter.document_type,
-          storage_bucket: 'deal-documents',
+          storage_bucket: buckets.get(file.id) ?? 'deal-documents',
           storage_path: file.storage_path,
           document_status: 'PENDING',
         }))
@@ -234,6 +241,14 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
+    // Guard refusals carry their code on RONGuardError.code; the message is the human reason
+    // and must not be pattern-matched (an unpaid Matter previously surfaced as a 500).
+    if (err instanceof RONGuardError) {
+      return NextResponse.json(
+        { error: err.code, message: err.message },
+        { status: err.code === 'MATTER_NOT_FOUND' ? 404 : 403 }
+      );
+    }
     const message = err instanceof Error ? err.message : 'Unknown error';
     if (
       message.includes('PAYMENT') ||
