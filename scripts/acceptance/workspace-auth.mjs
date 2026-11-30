@@ -67,8 +67,13 @@ let server;
 let bucket;
 let stage = "startup";
 
-function startApp() {
-  const env = {
+// "development" (default) runs next dev; "production" builds and serves with
+// next start so acceptance is not limited to dev-server compilation behavior.
+const appMode = process.env.MILANO_ACCEPTANCE_APP_MODE ?? "development";
+assert.ok(["development", "production"].includes(appMode), "MILANO_ACCEPTANCE_APP_MODE must be development or production");
+
+function appEnvironment() {
+  return {
     PATH: process.env.PATH,
     NEXT_PUBLIC_SUPABASE_URL: dbOrigin.origin,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: anonKey,
@@ -78,8 +83,21 @@ function startApp() {
     MS_LOCAL_APPROVED_CHECKOUT: "true",
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
   };
-  return spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "3187"], {
-    env, stdio: "ignore",
+}
+
+function buildApp() {
+  // Loopback-only bindings are baked into the production bundle; no hosted
+  // project or production origin can be reached from this build.
+  execFileSync(process.execPath, ["scripts/generate-command-center-workbook-intelligence.mjs"], { stdio: "ignore" });
+  execFileSync(process.execPath, ["scripts/build.mjs"], {
+    env: { ...appEnvironment(), NODE_ENV: "production" }, stdio: "ignore", maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+function startApp() {
+  const command = appMode === "production" ? "start" : "dev";
+  return spawn(process.execPath, ["node_modules/next/dist/bin/next", command, "--hostname", "127.0.0.1", "--port", "3187"], {
+    env: { ...appEnvironment(), ...(appMode === "production" ? { NODE_ENV: "production" } : {}) }, stdio: "ignore",
   });
 }
 
@@ -114,6 +132,11 @@ try {
   assert.ok(download.error, "Anonymous request accessed the private fixture");
   evidence.privateStorageAnonymousDenial = true;
 
+  evidence.appMode = appMode;
+  if (appMode === "production") {
+    stage = "application-build";
+    buildApp();
+  }
   stage = "application-start";
   server = startApp();
   for (let attempt = 0; ; attempt++) {
@@ -160,7 +183,7 @@ try {
     });
     assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
     users.push(created.data.user.id);
-    if (commercialRoles.has(label)) credentials.set(label, { email, password });
+    if (commercialRoles.has(label) || label === "administrator") credentials.set(label, { email, password });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
