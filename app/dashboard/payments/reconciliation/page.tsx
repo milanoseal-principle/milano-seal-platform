@@ -1,5 +1,7 @@
 "use client";
 
+import { MatterFinanceSummary } from "@/components/financial/MatterFinanceSummary";
+import type { FinancialProjection } from "@/lib/financial/projection";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 type ExceptionRow = {
@@ -22,6 +24,21 @@ type ExceptionRow = {
   resolved_at: string | null;
   updated_at: string;
 };
+
+type ReplacementReview = {
+  id: string;
+  reference: string;
+  occurred_at: string;
+  source_reference: string | null;
+  evidence_reference: string | null;
+  projection: FinancialProjection | null;
+  metadata: { amount?: number; currency?: string; kind?: string } | null;
+  originalFinalSettlement: number | null;
+  released: boolean | null;
+  delivery: string | null;
+  review: { actor_id: string; occurred_at: string; new_value: { disposition: string; notes: string } } | null;
+};
+
 
 type RecoveryDraft = {
   providerResourceId: string;
@@ -50,6 +67,7 @@ function reasonLabel(reason: string) {
 }
 
 export default function WiseReconciliationCommandPage() {
+  const [replacementReviews, setReplacementReviews] = useState<ReplacementReview[]>([]);
   const [rows, setRows] = useState<ExceptionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,9 +81,10 @@ export default function WiseReconciliationCommandPage() {
     setError(null);
     try {
       const response = await fetch("/api/admin/wise/reconciliation-exceptions", { cache: "no-store" });
-      const payload = await response.json() as { exceptions?: ExceptionRow[]; error?: string };
+      const payload = await response.json() as { exceptions?: ExceptionRow[]; replacementReviews?: ReplacementReview[]; error?: string };
       if (!response.ok) throw new Error(payload.error || "Unable to load Wise reconciliation exceptions");
       setRows(payload.exceptions ?? []);
+      setReplacementReviews(payload.replacementReviews ?? []);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Unable to load Wise reconciliation exceptions");
     } finally {
@@ -135,6 +154,27 @@ export default function WiseReconciliationCommandPage() {
     }
   }
 
+  async function recordReview(event: FormEvent<HTMLFormElement>, entry: ReplacementReview) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setSubmitting(entry.id);
+    setError(null);
+    try {
+      const response = await fetch("/api/admin/wise/reconciliation-exceptions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "review_final_balance", eventId: entry.id,
+          disposition: form.get("disposition"), notes: form.get("notes") }),
+      });
+      if (!response.ok) throw new Error(`Review could not be recorded (${response.status}).`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Review could not be recorded.");
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
+
   return (
     <main className="mx-auto w-full max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
       <div className="rounded-3xl border border-[var(--ms-gold)]/20 bg-[#08080A] p-5 shadow-[0_30px_100px_rgba(0,0,0,.28)] sm:p-7">
@@ -166,6 +206,32 @@ export default function WiseReconciliationCommandPage() {
 
         {notice && <div className="mt-4 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3 text-sm text-emerald-100">{notice}</div>}
         {error && <div className="mt-4 rounded-xl border border-[#E0876E]/30 bg-[#C0563E]/[0.07] p-3 text-sm text-[#F0B3A4]">{error}</div>}
+
+        {replacementReviews.length > 0 && <section aria-labelledby="replacement-reviews" className="mt-7 space-y-4">
+          <h2 id="replacement-reviews" className="text-xl font-semibold">Final-balance replacement reviews</h2>
+          <p className="text-sm text-white/65">Latest 100 invalidation events. Review findings do not authorize collection.</p>
+          {replacementReviews.map(entry => <article key={entry.id} className="rounded-xl border border-white/10 p-4">
+            <h3 className="font-semibold">{entry.reference}</h3>
+            <p className="text-sm">{entry.metadata?.kind} {entry.metadata?.currency && entry.metadata.amount != null
+              ? money(entry.metadata.amount, entry.metadata.currency) : ""} · {when(entry.occurred_at)}</p>
+            <p className="break-all text-sm">Wise resource {entry.source_reference ?? "Unavailable"} · {entry.evidence_reference ?? "Evidence locator unavailable"}</p>
+            <p className="text-sm">Release {entry.released === null ? "unavailable" : entry.released ? "recorded" : "pending"} · Delivery {entry.delivery ?? "unavailable"}</p>
+            {entry.originalFinalSettlement !== null && entry.metadata?.currency && <p className="text-sm">
+              Original verified final settlement {money(entry.originalFinalSettlement, entry.metadata.currency)}
+            </p>}
+            {entry.projection && <MatterFinanceSummary projection={entry.projection} />}
+            {entry.review ? <p className="text-sm"><strong>{entry.review.new_value.disposition}</strong> · {when(entry.review.occurred_at)}
+              <br />Reviewer {entry.review.actor_id}<br />{entry.review.new_value.notes}</p>
+              : <form className="mt-3 grid gap-2 sm:max-w-lg" onSubmit={event => void recordReview(event, entry)}>
+                <label className="text-sm">Disposition<select name="disposition" className="ml-2 rounded bg-black p-2">
+                  <option value="reviewed">Record findings</option><option value="escalated">Escalate for finance review</option>
+                </select></label>
+                <label className="grid gap-1 text-sm">Findings<textarea name="notes" required maxLength={1000} className="rounded border border-white/20 bg-black p-2" /></label>
+                <button disabled={submitting !== null} className="min-h-11 rounded border border-white/20 px-3 text-sm">Save review</button>
+              </form>}
+          </article>)}
+        </section>}
+
 
         <div className="mt-7 space-y-4">
           {loading ? (

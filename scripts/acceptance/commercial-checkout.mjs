@@ -394,6 +394,41 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
     assert.equal(reversedFinance.financiallyCleared, false);
     assert.equal(reversedFinance.replacementReviewRequired, true);
     assert.equal(reversedFinance.instruction, null);
+    evidence.commercialStage = "replacement-review";
+    const replacementReviewPath = "/api/admin/wise/reconciliation-exceptions";
+    const queue = await json(await founder.get(origin + replacementReviewPath), "read replacement review queue");
+    const entries = queue.replacementReviews.filter(entry => entry.matter_id === matterId);
+    assert.equal(entries.length, 2);
+    assert.ok(entries.every(entry => entry.released && entry.delivery === "delivered" &&
+      entry.projection.outstandingCents === offer.final_balance_cents));
+    const reviewRequest = { action: "review_final_balance", eventId: entries[0].id, disposition: "escalated",
+      notes: "Synthetic finance escalation; replacement remains under review." };
+    assert.equal((await post(client, replacementReviewPath, reviewRequest)).status(), 403);
+    assert.equal((await post(founder, replacementReviewPath, reviewRequest)).status(), 201);
+    assert.equal((await post(founder, replacementReviewPath, reviewRequest)).status(), 200);
+    assert.equal((await post(founder, replacementReviewPath, { ...reviewRequest, notes: "conflicting replay" })).status(), 409);
+    const refreshedQueue = await json(await founder.get(origin + replacementReviewPath), "reload replacement review queue");
+    const savedReview = refreshedQueue.replacementReviews.find(entry => entry.id === reviewRequest.eventId);
+    assert.equal(savedReview.review.new_value.disposition, "escalated");
+    assert.equal(savedReview.projection.financiallyCleared, false);
+    assert.equal(savedReview.projection.replacementReviewRequired, true);
+    evidence.commercialStage = "founder-financial-portfolio";
+    const founderPage = await contexts[0].newPage();
+    const dashboard = await founderPage.goto(origin + "/dashboard/founder", { waitUntil: "domcontentloaded" });
+    assert.equal(dashboard?.status(), 200);
+    const portfolio = founderPage.getByRole("region", { name: "Financial portfolio" });
+    const renderedMetric = async label => portfolio.getByText(label, { exact: true })
+      .locator("..").locator("dd").textContent();
+    const usd = amount => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amount / 100);
+    assert.equal(await renderedMetric("Accepted obligations"), usd(offer.total_cents));
+    assert.equal(await renderedMetric("Historical gross collections"), usd(offer.total_cents));
+    assert.equal(await renderedMetric("Valid collections"), usd(offer.retainer_cents));
+    assert.equal(await renderedMetric("Outstanding accepted receivables"), usd(offer.final_balance_cents));
+    assert.equal(await renderedMetric("Verified final-balance refunds"), usd(1));
+    assert.equal(await renderedMetric("Verified final-balance reversals"), usd(offer.final_balance_cents - 1));
+    assert.equal(await renderedMetric("Post-release exceptions"), "1");
+    assert.equal(await renderedMetric("Replacement reviews"), "1");
+    await founderPage.close();
     evidence.commercialStage = "synthetic-final-balance-invalidation-verified";
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));

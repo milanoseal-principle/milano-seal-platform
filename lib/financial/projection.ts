@@ -30,7 +30,7 @@ type Settlement = {
 
 type ProviderAmounts = { providerFeeCents: number | null; providerNetPayoutCents: number | null };
 
-function minorUnits(value: unknown): number | null {
+export function minorUnits(value: unknown): number | null {
   if (typeof value !== "number" && typeof value !== "string") return null;
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
   if (!match) return null;
