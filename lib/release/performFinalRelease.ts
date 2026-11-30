@@ -55,7 +55,9 @@ export async function performFinalRelease(opts: {
       .select("identifier_type, match_status")
       .eq("matter_id", deal.id)
       .eq("identifier_type", "codice_fiscale")
-      .single();
+      // Only the active lock counts; a re-recorded lock supersedes earlier rows.
+      .neq("status", "superseded")
+      .maybeSingle();
 
     const lockConfirmed =
       idLock?.match_status === "confirmed" || idLock?.match_status === "exact_match";

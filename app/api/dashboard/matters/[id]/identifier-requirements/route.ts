@@ -41,7 +41,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     documentFamily: q.document_family, transactionType: q.transaction_type, receivingAuthority: q.receiving_authority,
     intendedUse: q.intended_use, applicantClass: q.applicant_class, originJurisdiction: matter.origin_state ?? null,
   });
-  const lock = await admin.from("identifier_locks").select("match_status").eq("matter_id", id).eq("identifier_type", q.identifier_type).maybeSingle();
+  const lock = await admin.from("identifier_locks").select("match_status").eq("matter_id", id).eq("identifier_type", q.identifier_type).neq("status", "superseded").maybeSingle();
   return NextResponse.json({
     matter_id: id, identifier_type: q.identifier_type, decision,
     identifier_lock: lock.error ? "UNAVAILABLE" : (lock.data?.match_status ?? "NONE"),

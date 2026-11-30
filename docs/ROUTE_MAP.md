@@ -48,7 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
-744 source files (411 pages and 333 handlers).
+745 source files (411 pages and 334 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
@@ -220,6 +220,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/dashboard/matters/[id]/execution-intelligence` | API | GET | `app/api/dashboard/matters/[id]/execution-intelligence/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/execution-review` | API | POST | `app/api/dashboard/matters/[id]/execution-review/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/execution-truth` | API | PATCH | `app/api/dashboard/matters/[id]/execution-truth/route.ts` | L1 |
+| `/api/dashboard/matters/[id]/identifier-lock` | API | POST | `app/api/dashboard/matters/[id]/identifier-lock/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/identifier-requirements` | API | GET | `app/api/dashboard/matters/[id]/identifier-requirements/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/institutional` | API | GET, POST | `app/api/dashboard/matters/[id]/institutional/route.ts` | L1 |
 | `/api/dashboard/matters/[id]/mark-lost` | API | POST | `app/api/dashboard/matters/[id]/mark-lost/route.ts` | L1 |

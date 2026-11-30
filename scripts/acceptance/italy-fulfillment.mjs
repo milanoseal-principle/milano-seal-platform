@@ -15,6 +15,15 @@ async function syntheticPdf(text) {
   return Buffer.from(await pdf.save({ useObjectStreams: false }));
 }
 
+// Synthetic, structurally valid codice fiscale values (published check-letter algorithm); not real persons.
+const ODD = { 0: 1, 1: 0, 2: 5, 3: 7, 4: 9, 5: 13, 6: 15, 7: 17, 8: 19, 9: 21, A: 1, B: 0, C: 5, D: 7, E: 9, F: 13, G: 15, H: 17, I: 19, J: 21, K: 2, L: 4, M: 18,
+  N: 20, O: 11, P: 3, Q: 6, R: 8, S: 12, T: 14, U: 16, V: 10, W: 22, X: 25, Y: 24, Z: 23 };
+const syntheticCodiceFiscale = first15 => {
+  let sum = 0;
+  for (let i = 0; i < 15; i++) sum += i % 2 === 0 ? ODD[first15[i]] : /[0-9]/.test(first15[i]) ? Number(first15[i]) : first15.charCodeAt(i) - 65;
+  return first15 + String.fromCharCode(65 + (sum % 26));
+};
+
 export async function exerciseItalyFulfillment({ browser, origin, admin, credentials, evidence, users }) {
   const contexts = [];
   const signIn = async login => {
@@ -136,6 +145,31 @@ export async function exerciseItalyFulfillment({ browser, origin, admin, credent
     assert.equal(unknownUse.decision.classification, "UNKNOWN", "no applicable policy is never a bypass");
     assert.equal((await get(client, identifierPath)).status(), 403);
     pass("IDENTIFIER_AUTHORITY_GOVERNED_REVIEW");
+
+    step("identifier-lock");
+    const lockPath = `/api/dashboard/matters/${matterId}/identifier-lock`;
+    const fiscal = syntheticCodiceFiscale("SNTCLN85T10A562");
+    const other = syntheticCodiceFiscale("SNTCLN85T10A563");
+    const lockBody = { identifier_type: "codice_fiscale", source_value: fiscal, final_value: fiscal, evidence_reference: "acceptance:tax-card", reason: "Compared the tax card with the final packet" };
+    assert.equal((await post(client, lockPath, lockBody)).status(), 403, "client cannot record identifier locks");
+    const malformed = await post(coordinator, lockPath, { ...lockBody, final_value: fiscal.slice(0, 15) + (fiscal[15] === "A" ? "B" : "A") });
+    assert.equal(malformed.status(), 422, "a transcription error is refused by the check letter");
+    const mismatch = await post(coordinator, lockPath, { ...lockBody, final_value: other });
+    assert.equal(mismatch.status(), 409, "a source/final mismatch is recorded and blocks release");
+    const mismatchText = await mismatch.text();
+    assert.ok(!mismatchText.includes(fiscal) && !mismatchText.includes(other), "no identifier value in the response");
+    const exact = await json(await post(coordinator, lockPath, lockBody), "exact-match identifier lock");
+    assert.equal(exact.match_status, "exact_match", `exact match (got ${exact.match_status})`);
+    assert.ok(!JSON.stringify(exact).includes(fiscal), "masked only");
+    const locks = (await admin.from("identifier_locks").select("status,match_status").eq("matter_id", matterId).order("created_at")).data;
+    const lockStates = (locks ?? []).map(l => `${l.status}:${l.match_status}`).sort();
+    assert.deepEqual(lockStates, ["confirmed:exact_match", "superseded:superseded"], `earlier lock retired (got ${lockStates.join(",")})`);
+    const events = (await admin.from("identifier_confirmation_events").select("event_type,confirmed_value").eq("matter_id", matterId)).data;
+    assert.equal(events?.length, 2, `two confirmation events (got ${events?.length})`);
+    assert.ok(events.every(e => e.confirmed_value === null), "confirmation history stores no value");
+    const lockedView = await json(await get(founder, identifierPath), "identifier requirement after lock");
+    assert.equal(lockedView.identifier_lock, "exact_match", `lock view (got ${lockedView.identifier_lock})`);
+    pass("CODICE_FISCALE_EXACT_MATCH_LOCK");
 
     step("italy-release-gate");
     const releaseGate = await admin.rpc("record_document_release", { p_actor: randomUUID(), p_matter: matterId, p_versions: [translatedVersion] });
