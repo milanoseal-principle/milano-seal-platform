@@ -452,8 +452,10 @@ export async function exerciseCommercialCheckout({ browser, origin, admin, matte
       const pending = reviewPage.locator("article").filter({ has: reviewPage.getByRole("button", { name: "Save review" }) });
       await pending.first().waitFor({ state: "visible", timeout: 90000 });
       assert.equal(await pending.count(), 1, "only the unreviewed event offers a review form");
-      await pending.getByLabel("Disposition").selectOption("reviewed");
-      await pending.getByLabel("Findings").fill("Browser-recorded synthetic finding; collection remains unauthorized.");
+      // The Disposition label wraps a select whose option reads "Record findings",
+      // so address both controls by role rather than by label substring.
+      await pending.getByRole("combobox").selectOption("reviewed");
+      await pending.getByRole("textbox", { name: "Findings", exact: true }).fill("Browser-recorded synthetic finding; collection remains unauthorized.");
       const [submitted] = await Promise.all([
         reviewPage.waitForResponse(response => new URL(response.url()).pathname === replacementReviewPath &&
           response.request().method() === "POST"),
