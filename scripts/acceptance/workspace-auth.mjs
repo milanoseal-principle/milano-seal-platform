@@ -6,6 +6,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
 import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
+import { exerciseRevokedAccountDenial } from "./revoked-account-denial.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -289,6 +290,10 @@ try {
     stage = "va-task-lifecycle";
     await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence });
   }
+  if (!commercialOnly) {
+    stage = "revoked-account-denial";
+    await exerciseRevokedAccountDenial({ browser, origin: appOrigin, admin, matterId, evidence, namespace, sql, users });
+  }
   if (appMode === "production") {
     // A production build must keep the local synthetic checkout closed: the
     // approved-checkout surface is only enabled for isolated development or an
@@ -328,7 +333,7 @@ try {
   }
   // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
   // selectors and synthetic text, never credentials.
-  if ((stage === "va-task-lifecycle" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
+  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
     evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;
