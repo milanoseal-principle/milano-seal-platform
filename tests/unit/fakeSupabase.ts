@@ -7,6 +7,8 @@ type Row = Record<string, unknown>;
 export type FakeOptions = {
   failTables?: Set<string>;
   uniqueKeys?: Record<string, string>;
+  /** Called before each read executes; lets a test commit a concurrent change. */
+  beforeRead?: (table: string, readIndex: number, tables: Record<string, Row[]>) => void;
 };
 
 export function createFakeSupabase(tables: Record<string, Row[]>, options: FakeOptions = {}) {
@@ -19,6 +21,7 @@ export function createFakeSupabase(tables: Record<string, Row[]>, options: FakeO
     let inSize: number | null = null;
 
     const run = () => {
+      options.beforeRead?.(table, queries.length, tables);
       queries.push({ table, limit, inSize });
       if (options.failTables?.has(table)) return { data: null, error: { message: "read failed" } };
       let rows = (tables[table] ?? []).filter(row => filters.every(f => f(row)));
@@ -31,7 +34,7 @@ export function createFakeSupabase(tables: Record<string, Row[]>, options: FakeO
         return 0;
       });
       if (limit !== null) rows = rows.slice(0, limit);
-      return { data: rows, error: null };
+      return { data: rows.map(row => ({ ...row })), error: null };
     };
 
     const builder = {
@@ -46,6 +49,9 @@ export function createFakeSupabase(tables: Record<string, Row[]>, options: FakeO
         filters.push(row => row[column] !== null && row[column] !== undefined);
         return builder;
       },
+      // PostgREST boolean filter strings are not interpreted; fixtures only
+      // contain rows the real filter would select.
+      or: (_expression: string) => builder,
       gt: (column: string, value: unknown) => { filters.push(row => String(row[column]) > String(value)); return builder; },
       order: (column: string, opts?: { ascending?: boolean }) => {
         orders.push({ column, ascending: opts?.ascending ?? true });
