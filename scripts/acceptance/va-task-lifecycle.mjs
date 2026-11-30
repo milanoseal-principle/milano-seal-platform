@@ -213,11 +213,21 @@ export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId
     assert.ok([401, 403].includes(afterDisable), `disabled VA session must be denied (got ${afterDisable})`);
     assert.equal((await task(secondId)).status, "pending", "disabled account changed nothing");
 
+    evidence.vaTaskStage = "banned-account";
+    const reviewTarget = await post(founderAdmin, "/api/dashboard/va/tasks/assign", { ...assignBody, assigned_to: accountIds.get("va-second"), task_type: "schedule_reminder" });
+    assert.equal(reviewTarget.status(), 200);
+    const bannedTaskId = (await reviewTarget.json()).task_id;
+    const banned = await admin.auth.admin.updateUserById(accountIds.get("va-management"), { ban_duration: "87600h" });
+    assert.equal(banned.error, null);
+    const bannedStatus = (await post(vaManager, `/api/va/tasks/${bannedTaskId}/review`, { action: "reassign", note: "banned probe", assigned_to: vaId })).status();
+    assert.ok([401, 403].includes(bannedStatus), `banned VA manager session must be denied (got ${bannedStatus})`);
+    assert.equal((await task(bannedTaskId)).assigned_to, accountIds.get("va-second"), "banned account changed nothing");
+
     evidence.vaTaskLifecycle = {
       assignment: "founder_admin only (client and VA denied)", assignedAccess: true,
       unassignedVaDenied: true, clientDenied: true, unknownTaskNotFound: true,
       transitions: ["pending", "escalated", "completed"], replayConflict: true,
-      auditAttribution: true, vaFinancialMutationDenied: true, disabledAccountDenied: true,
+      auditAttribution: true, vaFinancialMutationDenied: true, disabledAccountDenied: true, bannedAccountDenied: true,
       result: "PASS",
     };
   } finally {

@@ -48,7 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
-737 source files (411 pages and 326 handlers).
+740 source files (411 pages and 329 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
@@ -110,6 +110,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/admin/operators/[id]` | API | GET, PATCH | `app/api/admin/operators/[id]/route.ts` | L1 |
 | `/api/admin/operators/accounts/[id]/binding` | API | POST | `app/api/admin/operators/accounts/[id]/binding/route.ts` | L1 |
 | `/api/admin/operators/accounts/[id]/referral-code` | API | POST | `app/api/admin/operators/accounts/[id]/referral-code/route.ts` | L1 |
+| `/api/admin/operators/accounts/[id]/revoke` | API | POST | `app/api/admin/operators/accounts/[id]/revoke/route.ts` | L1 |
 | `/api/admin/operators/accounts` | API | GET | `app/api/admin/operators/accounts/route.ts` | L1 |
 | `/api/admin/operators` | API | GET, POST | `app/api/admin/operators/route.ts` | L1 |
 | `/api/admin/override` | API | POST | `app/api/admin/override/route.ts` | L1 |
@@ -147,6 +148,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/alliance/documents` | API | GET | `app/api/alliance/documents/route.ts` | L1 |
 | `/api/alliance/intake-links` | API | GET, POST | `app/api/alliance/intake-links/route.ts` | L1 |
 | `/api/alliance/jobs/[id]/action` | API | POST | `app/api/alliance/jobs/[id]/action/route.ts` | L1 |
+| `/api/alliance/jobs/[id]/report` | API | GET, POST | `app/api/alliance/jobs/[id]/report/route.ts` | L1 |
 | `/api/alliance/jobs` | API | GET | `app/api/alliance/jobs/route.ts` | L1 |
 | `/api/alliance/messages` | API | GET, POST | `app/api/alliance/messages/route.ts` | L1 |
 | `/api/alliance/operator/availability` | API | GET, POST | `app/api/alliance/operator/availability/route.ts` | L1 |
@@ -301,6 +303,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/debug/supabase-env` | API | GET | `app/api/debug/supabase-env/route.ts` | L1 |
 | `/api/debug/supabase` | API | GET | `app/api/debug/supabase/route.ts` | L1 |
 | `/api/dispatch/assign` | API | GET, POST | `app/api/dispatch/assign/route.ts` | L1 |
+| `/api/dispatch/assignments/[id]/review` | API | POST | `app/api/dispatch/assignments/[id]/review/route.ts` | L1 |
 | `/api/dispatch/escalate` | API | GET, POST | `app/api/dispatch/escalate/route.ts` | L1 |
 | `/api/dispatch/jobs/[id]` | API | GET, POST | `app/api/dispatch/jobs/[id]/route.ts` | L1 |
 | `/api/dispatch/jobs` | API | GET, POST | `app/api/dispatch/jobs/route.ts` | L1 |

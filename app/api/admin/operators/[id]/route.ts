@@ -61,6 +61,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     "notes",
   ] as const;
 
+  // Credential verification and standing decide routing eligibility, so they are restricted to
+  // administrator-level roles; execution and operations coordinators may edit contact and
+  // capability fields only.
+  const VERIFICATION_FIELDS = new Set(["onboarding_status", "background_verified", "identity_verified"]);
+  const VERIFICATION_ROLES = new Set(["founder", "founder_admin", "admin", "admin_operator", "owner"]);
+  if (Object.keys(body).some(field => VERIFICATION_FIELDS.has(field)) && !VERIFICATION_ROLES.has(access.role)) {
+    return NextResponse.json({ error: "VERIFICATION_AUTHORITY_REQUIRED" }, { status: 403 });
+  }
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const field of ALLOWED_FIELDS) {
     if (field in body) update[field] = body[field];

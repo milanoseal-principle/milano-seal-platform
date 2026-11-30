@@ -75,6 +75,12 @@ export async function POST(
 
   if (error || !data) {
     const message = String(error?.message ?? "");
+    if (message.includes("PARTNER_NOT_IN_GOOD_STANDING")) {
+      return NextResponse.json({ error: "PARTNER_NOT_IN_GOOD_STANDING" }, { status: 403 });
+    }
+    if (message.includes("CORRECTION_OPEN")) {
+      return NextResponse.json({ error: "CORRECTION_OPEN" }, { status: 409 });
+    }
     const conflict = message.includes("INVALID_ASSIGNMENT_TRANSITION");
     return NextResponse.json(
       { error: conflict ? "INVALID_ASSIGNMENT_TRANSITION" : "ASSIGNMENT_UPDATE_FAILED" },

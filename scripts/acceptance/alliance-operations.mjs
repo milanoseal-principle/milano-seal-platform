@@ -27,6 +27,9 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const founderAdmin = await login(credentials.get("release-founder"));
     const partner = await login(credentials.get("alliance-partner"));
     const client = await login(credentials.get("client"));
+    const anonymousContext = await browser.newContext();
+    contexts.push(anonymousContext);
+    const anonymousSession = anonymousContext.request;
     const partnerUserId = accountIds.get("alliance-partner");
 
     evidence.allianceStage = "partner-registration";
@@ -97,9 +100,36 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
 
     assert.equal((await json(await action(partner, { action: "accept" }), "accept")).dispatch.status, "accepted");
     assert.equal((await action(partner, { action: "decline" })).status(), 409, "cannot decline after accepting");
+
+    evidence.allianceStage = "partner-reporting";
+    const report = (session, body) => post(session, `/api/alliance/jobs/${assignmentId}/report`, body);
+    const reviewAssignment = (session, body) => post(session, `/api/dispatch/assignments/${assignmentId}/review`, body);
+    const { data: proof } = await admin.from("files").insert({ deal_id: matterId, filename: "synthetic-partner-evidence.pdf", uploaded_by: "acceptance" }).select("id").single();
+    const { data: otherMatterRow } = await admin.from("deals").insert({ deal_id: `MS-ALLIANCE-OTHER-${randomUUID().slice(0, 6)}`, status: "intake_received" }).select("id").single();
+    const { data: foreignProof } = await admin.from("files").insert({ deal_id: otherMatterRow.id, filename: "foreign.pdf", uploaded_by: "acceptance" }).select("id").single();
+    assert.equal((await report(other, { kind: "progress", note: "not mine" })).status(), 404, "other partner cannot report");
+    assert.equal((await report(partner, { kind: "progress", note: "" })).status(), 400);
+    assert.equal((await report(partner, { kind: "progress", note: "Signer confirmed; executing Tuesday" })).status(), 201);
+    assert.equal((await report(partner, { kind: "evidence", note: "Foreign file", evidence_file_id: foreignProof.id })).status(), 400, "evidence must belong to this Matter");
+    assert.equal((await report(partner, { kind: "evidence", note: "Executed journal page", evidence_file_id: proof.id })).status(), 201);
+    assert.equal((await report(partner, { kind: "correction_response", note: "nothing open" })).status(), 409);
     await json(await action(partner, { action: "complete" }), "start work");
     const { data: working } = await admin.from("operator_assignments").select("assignment_status").eq("id", assignmentId).single();
     assert.equal(working.assignment_status, "in_progress");
+
+    evidence.allianceStage = "operator-review";
+    assert.equal((await reviewAssignment(partner, { action: "request_correction", note: "self-review" })).status(), 403, "partner cannot review");
+    assert.equal((await reviewAssignment(founderAdmin, { action: "request_correction", note: "Seal impression illegible; rescan" })).status(), 201);
+    assert.equal((await action(partner, { action: "complete" })).status(), 409, "open correction blocks completion");
+    assert.equal((await report(partner, { kind: "correction_response", note: "Re-sealed and rescanned", evidence_file_id: proof.id })).status(), 201);
+    assert.equal((await reviewAssignment(founderAdmin, { action: "acknowledge", note: "Evidence accepted" })).status(), 201);
+    const history = await json(await partner.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 }), "partner history");
+    assert.deepEqual(history.events.map(e => `${e.actor_type}:${e.event_type}`), [
+      "partner:PROGRESS", "partner:EVIDENCE", "operator:CORRECTION_REQUESTED", "partner:CORRECTION_RESPONSE", "operator:REVIEWED",
+    ], "reporting history persists and reloads");
+    assert.equal(history.assignment.correction_open, false);
+    assert.equal((await other.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 })).status(), 404, "other partner cannot read history");
+
     await json(await action(partner, { action: "complete" }), "complete work");
     const { data: done } = await admin.from("operator_assignments").select("assignment_status,dispatch_confirmed").eq("id", assignmentId).single();
     assert.deepEqual(done, { assignment_status: "completed", dispatch_confirmed: true });
@@ -107,8 +137,67 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const { data: dispatchAfter } = await admin.from("dispatch_requests").select("status,completed_at").eq("id", dispatchId).single();
     assert.equal(dispatchAfter.status, "completed");
     assert.ok(dispatchAfter.completed_at);
+
+    evidence.allianceStage = "assignment-notifications-and-activity";
+    const partnerEmail = credentials.get("alliance-partner").email.toLowerCase();
+    const assignerEmail = credentials.get("release-founder").email.toLowerCase();
+    const { data: allianceNotes } = await admin.from("notifications").select("recipient_email,status,delivery_status,metadata")
+      .eq("template_id", "alliance_assignment_v1").contains("metadata", { assignment_id: assignmentId });
+    assert.deepEqual(allianceNotes.map(n => `${n.metadata.event}->${n.recipient_email === partnerEmail ? "partner" : n.recipient_email === assignerEmail ? "assigner" : "other"}`).sort(), [
+      "CORRECTION_REQUESTED->partner", "CORRECTION_RESPONSE->assigner", "EVIDENCE->assigner", "PROGRESS->assigner", "REVIEWED->partner",
+    ].sort());
+    assert.ok(allianceNotes.every(n => n.status === "pending" && n.delivery_status === "pending"), "queued, not delivered");
+    const { data: activity } = await admin.from("activity_logs").select("action,deal_id").eq("deal_id", matterId).like("action", "alliance_assignment_%");
+    assert.equal(activity.length, 5, "every report and review correlates to the canonical Matter UUID");
     const refreshed = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "partner jobs after completion");
     assert.ok(JSON.stringify(refreshed).includes(assignmentId), "completed assignment stays visible to its partner");
+
+    evidence.allianceStage = "credential-verification-authority";
+    const operator = await login(credentials.get("operator"));
+    const coordinatorVerify = await partner.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true } });
+    assert.equal(coordinatorVerify.status(), 403, "partner cannot verify credentials");
+    const opVerify = await operator.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true }, maxRedirects: 0 });
+    assert.equal(opVerify.status(), 403, "execution coordinator cannot verify credentials");
+    assert.equal((await operator.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { city: "St. Petersburg" }, maxRedirects: 0 })).status(), 200, "coordinator may edit contact fields");
+    const adminVerify = await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true } });
+    assert.equal(adminVerify.status(), 200, "administrator records identity verification");
+    const { data: verified } = await admin.from("operator_profiles").select("identity_verified").eq("id", profileId).single();
+    assert.equal(verified.identity_verified, true);
+
+    evidence.allianceStage = "suspension";
+    const second = await json(await post(founderAdmin, "/api/dispatch/request", { matter_id: matterId, requested_service: "execution" },
+      { "idempotency-key": randomUUID() }), "second dispatch request");
+    const { data: secondAssigned } = await admin.rpc("assign_dispatch_request", { p_dispatch_id: second.dispatch.id, p_operator_id: profileId, p_assigned_by: assignerEmail });
+    assert.equal((await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { onboarding_status: "suspended" } })).status(), 200);
+    const suspendedAccept = await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" });
+    assert.equal(suspendedAccept.status(), 403, "suspended partner cannot accept");
+    assert.equal((await suspendedAccept.json()).error, "PARTNER_NOT_IN_GOOD_STANDING");
+    const { data: stillOffered } = await admin.from("operator_assignments").select("assignment_status").eq("id", secondAssigned.assignment_id).single();
+    assert.equal(stillOffered.assignment_status, "offered");
+    const reEval = await json(await post(founderAdmin, `/api/admin/operators/${profileId}/eligibility`), "eligibility after suspension");
+    assert.equal(reEval.eligible, false);
+    assert.ok(reEval.blockers.includes("Onboarding not complete"));
+
+    evidence.allianceStage = "commission-verification";
+    const commissionEmail = `notary.${randomUUID()}@example.invalid`;
+    const applied = await post(anonymousSession, "/api/notary/apply", { full_name: "Synthetic Notary", email: commissionEmail, phone: "+1 555 0101",
+      state_commissioned: "Florida", commission_number: "SYNTHETIC-000000" });
+    assert.ok(applied.ok(), `notary application → ${applied.status()}`);
+    const { data: application } = await admin.from("notary_applications").select("id,status").eq("email", commissionEmail).single();
+    assert.equal((await partner.patch(origin + "/api/notary/credentials", { headers: { origin }, data: { id: application.id, status: "APPROVED" } })).status(), 403, "partner cannot verify commissions");
+    assert.equal((await founderAdmin.patch(origin + "/api/notary/credentials", { headers: { origin }, data: { id: application.id, status: "NOT_A_STATUS" } })).status(), 400);
+    assert.equal((await founderAdmin.patch(origin + "/api/notary/credentials", { headers: { origin }, data: { id: application.id, status: "CREDENTIAL_REVIEW" } })).status(), 200);
+    const { data: reviewed } = await admin.from("notary_applications").select("status").eq("id", application.id).single();
+    assert.equal(reviewed.status, "CREDENTIAL_REVIEW");
+
+    evidence.allianceStage = "revocation";
+    assert.equal((await post(operator, `/api/admin/operators/accounts/${account.id}/revoke`, { reason: "probe" })).status(), 403, "coordinator cannot revoke");
+    assert.equal((await post(founderAdmin, `/api/admin/operators/accounts/${account.id}/revoke`, {})).status(), 400, "reason required");
+    await json(await post(founderAdmin, `/api/admin/operators/accounts/${account.id}/revoke`, { reason: "Synthetic acceptance revocation" }), "revoke");
+    const revokedJobs = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "jobs after revocation");
+    assert.ok(!JSON.stringify(revokedJobs).includes(assignmentId), "revoked partner sees no assignments");
+    assert.equal((await partner.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 })).status(), 404);
+    assert.equal((await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" })).status(), 404, "revoked partner cannot act");
 
     evidence.allianceStage = "partner-authority-denial";
     const matterBefore = await admin.from("deals").select("status,is_paid_and_released,payment_confirmed").eq("id", matterId).single();
@@ -127,7 +216,15 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
       management: ["partner registration via API (compliance record provisioned)", "admin-only binding", "admin approval",
         "eligibility evaluated with blockers (no fabricated evidence)", "dispatch to ineligible partner refused with no assignment"],
       partner: ["bound partner sees own assignment without pricing/PII", "other partner and client denied",
-        "accept → start → complete via API", "decline after accept and completion replay rejected", "completed assignment visible"],
+        "progress, same-Matter evidence, correction response via API with persisted history",
+        "accept → start → complete via API", "open correction blocks completion", "completion replay rejected", "completed assignment visible"],
+      operatorReview: ["request correction", "acknowledge", "partner cannot review"],
+      notifications: "5 queued to partner/assigner only, pending (not delivered)",
+      activity: "5 canonical-UUID activity rows",
+      credentialVerification: "admin-level only (partner and execution coordinator denied)",
+      suspension: "suspended partner cannot accept; eligibility re-evaluated with blocker",
+      commissionVerification: "public application; partner denied; invalid status rejected; admin review persisted",
+      revocation: "admin-only with reason; revoked partner sees and does nothing",
       fixtures: ["operators account row", "assignment via canonical assign_dispatch_request"],
       partnerAuthorityDenied: ["release", "financial-review", "pricing"],
       result: "PASS",
