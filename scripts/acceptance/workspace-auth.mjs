@@ -326,8 +326,9 @@ try {
   if (error instanceof Error && error.message.startsWith("Canonical migration failed")) {
     evidence.failedMigration = error.message;
   }
-  // VA lifecycle assertions carry only HTTP statuses and synthetic task state.
-  if (stage === "va-task-lifecycle" && error instanceof Error) {
+  // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
+  // selectors and synthetic text, never credentials.
+  if ((stage === "va-task-lifecycle" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
     evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;
