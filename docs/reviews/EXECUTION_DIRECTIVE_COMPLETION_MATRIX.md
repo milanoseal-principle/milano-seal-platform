@@ -6,9 +6,17 @@ Classifications: `IMPLEMENTED_AND_VERIFIED` (isolated disposable evidence below)
 `STAGED_ONLY`. "Verified" always means verified in a disposable loopback Supabase with all canonical
 migrations applied and synthetic fixtures only. Nothing here is hosted, deployed or live verified.
 
-Migrations: **172** (170 existing + `20261130090000_va_task_supervised_lifecycle.sql`
-`38a6b722…ca023` + `20261130100000_alliance_operator_eligibility_capabilities.sql`
-`f9d6a9fb…a6356`). The 11 protected hashes are unchanged and verified.
+Migrations: **175** (170 existing + 5 forward). The 11 protected hashes are unchanged and verified.
+
+| # | Migration | SHA-256 |
+|---|---|---|
+| 171 | `20261130090000_va_task_supervised_lifecycle.sql` | `38a6b722ce1bc17f0b5717f57bd7f1afcb2d7631ba255c71621c8e4d683ca023` |
+| 172 | `20261130100000_alliance_operator_eligibility_capabilities.sql` | `f9d6a9fbb99b87655cc7203c92cb1ba452d9133f42f1663c06d840bb485a6356` |
+| 173 | `20261130110000_va_task_notifications.sql` | `15a9a68da6bb0461afde40691793063e66dd625dc099cd4dca3b1d6fc885d698` |
+| 174 | `20261130120000_alliance_assignment_reporting.sql` | `5d5b26039a898780b8164c8f268897d0ba02e677f7aed00ac3fee95daa769b1a` |
+| 175 | `20261130130000_notary_legacy_column_compatibility.sql` | `104849a5920d728b6b7708fe1ddeba521fbeaf26f134a32209eed1f6a8fb6e00` |
+
+All five are part of the protected release package (16 pending in total, not 11).
 
 | § | Requirement | Classification | Evidence / remaining |
 |---|---|---|---|
@@ -23,16 +31,20 @@ Migrations: **172** (170 existing + `20261130090000_va_task_supervised_lifecycle
 | 12 | Founder operations | IMPLEMENTED_ACCEPTANCE_PENDING | commercial policy management/approval/revocation not exercised |
 | 13 | Administrator operations | IMPLEMENTED_ACCEPTANCE_PENDING | review queue, VA reassignment, partner binding verified; account/role/status management not exercised |
 | 14 | Operator operations | IMPLEMENTED_ACCEPTANCE_PENDING | domestic synthetic journey verified; international steps pending |
-| 15 | Alliance management | IMPLEMENTED_ACCEPTANCE_PENDING | registration, binding, approval, eligibility with real blockers (migration 172 restored the eligibility function on fresh installs), ineligible-dispatch denial verified. Credential/commission verification, capability approval, Partner Passport, expiration, suspension, revocation not exercised. |
-| 16 | Alliance partner | IMPLEMENTED_ACCEPTANCE_PENDING | bound-profile resolution fixed; own-assignment visibility, accept → start → complete, isolation, authority denial verified. Document access, execution evidence, custody, messaging not exercised; progress/evidence/correction APIs do not exist (IMPLEMENTATION_REQUIRED). |
-| 17 | VA management | IMPLEMENTED_AND_VERIFIED (except reporting) | assignment, supervisor review, correction request, reassignment verified (migration 171). Stagnation detection and performance reporting not exercised. |
-| 18 | Virtual assistant | IMPLEMENTED_AND_VERIFIED against §18's list | assigned access, accept, progress, same-Matter evidence, submit, correction response, escalation, completion; denial of financial mutation, statutory evidence, release, closure, pricing, settlement; rendered `/va/tasks` at 390 px with reload. VA task notifications do not exist (IMPLEMENTATION_REQUIRED; Phase III §06). |
-| 19 | Professional 360 | IMPLEMENTED_ACCEPTANCE_PENDING | submission fixed (428 handshake); registration, activation, profile maintenance, canonical submission with attribution, tracking with disclaimer, isolation, authority denial verified. Handoff links, document submission, invoice/payment visibility, execution/delivery updates not exercised. |
+| 15 | Alliance management | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: registration, binding, approval, compliance review route (new), Tool Belt and identity verification restricted to administrators, eligibility reached only through governed APIs, ineligible-dispatch denial, real assignment, decline, escalation, operator review/corrections (migration 174), suspension blocks acceptance, commission application review (migration 175 fixed fresh installs), revocation route (new), notifications, activity correlation. Not exercised: performance records, jurisdiction-coverage enforcement. |
+| 16 | Alliance partner | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: bound-profile resolution fix, own-assignment visibility without pricing/PII, progress, same-Matter evidence, correction response, persisted history, accept → start → complete, open correction blocks completion, isolation, revoked denial, authority denial. Not exercised: partner profile maintenance, partner-initiated escalation, rendered partner UI, jurisdiction restriction. |
+| 17 | VA management | IMPLEMENTED_AND_VERIFIED (except reporting) | assignment, supervisor review, correction, reassignment, notifications (migration 173). Stagnation detection and performance reporting not exercised. |
+| 18 | Virtual assistant | IMPLEMENTED_AND_VERIFIED | full lifecycle (migration 171), rendered `/va/tasks` at 390 px with reload, notifications queued atomically to authorized internal recipients and dispatched through the canonical path (migration 173), disabled and banned denial, authority denial. Task rejection is not a supported transition. |
+| 19 | Professional 360 | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: registration, activation, profile maintenance, canonical submission (428 fix), signed handoff links with attribution and tamper fail-closed, tracking with status visibility (stage, payment, execution, authentication, courier), isolation, no money fields, authority denial. Not implemented: professional document upload; approved-invoice amounts are intentionally not exposed (policy decision needed). |
 | 20 | Client Matter Control Portal | IMPLEMENTED_ACCEPTANCE_PENDING | domestic journey verified; international tracking pending |
-| 22–27 | International fulfillment (RON, Italy apostille, non-Hague, translation, in-person) | IMPLEMENTED_ACCEPTANCE_PENDING | source and unit tests exist; no continuous synthetic Matter per pathway yet |
+| 23 | Florida RON | IMPLEMENTED_ACCEPTANCE_PENDING (statutory core verified in isolated PGlite) | P21 21/21 on 175 migrations: missing executed document, cross-Matter version, immutable hash, QC failure, operator verification, duplicate provider completion has no lifecycle authority, statutory audit immutability, privileges, correction history, Florida 10-year retention rule. Not explicitly asserted: custody, financial clearance, protected-recording access, governed release; disposable-stack browser journey not run. `RON_STATUTORY_ACCEPTANCE_PASS` not awarded. |
+| 24 | Italy apostille | IMPLEMENTED_ACCEPTANCE_PENDING (release chain verified in isolated PGlite) | P22 CASE_19: route stays review-required (issuing/receiving authority unresolved), release refused without codice fiscale lock, exact chain releases once with one custody confirmation. Not covered: receiving-authority requirements, translation dependency, courier and delivery for the Italy corridor; live competent-authority requirements not re-verified. `ITALY_APOSTILLE_FULFILLMENT_PASS` not awarded. |
+| 22, 25–27 | Non-Hague, translation, in-person, multi-document/signer | IMPLEMENTED_ACCEPTANCE_PENDING | P22 (France/Germany, in-person release chain), P19 32/32 and P19 no-auth 22/22 cover generic chain, custody, courier and notification truth; no pathway-specific non-Hague, translation or multi-signer journey yet |
+| Global registry | Jurisdiction identity and classification | IMPLEMENTED_AND_VERIFIED (unit) | `lib/jurisdictions/registry.ts`: 236 jurisdictions (193 UN, 2 observers, 41 territories/SARs/other incl. 5 U.S. territories); Hague 129 / non-Hague 12 / unverified 95; availability manual-review 124 / unverified 108 / restricted 4; none operational or bookable; sanctioned destinations explicitly held in quote route intelligence. Not yet wired into the map directory UI. |
 | 28 | Document integrity | IMPLEMENTED_ACCEPTANCE_PENDING | domestic custody/release verified; per-pathway denial matrix pending |
 | 29–30 | Notification operations / coverage | IMPLEMENTED_ACCEPTANCE_PENDING | unit-tested; no isolated provider-fixture acceptance |
-| 31 | Interruption recovery | IMPLEMENTED_ACCEPTANCE_PENDING | intake replay, Wise replay, delayed settlement verified; other classes pending |
+| 31 | Interruption recovery | IMPLEMENTED_AND_VERIFIED (isolated) | P23 recovery 19/19; P23 concurrency 37/37 scenarios on PostgreSQL 16; intake, Wise and delayed-settlement replay in disposable acceptance |
+| 20 (P20) | Wise reconciliation simulation | IMPLEMENTED_AND_VERIFIED (isolated) | P20 25/25 incl. signature validation and reconciliation; live Wise remains EXTERNAL_AUTHORITY_BLOCKED |
 | 32–38 | Intelligence, SEO, investor | IMPLEMENTED_ACCEPTANCE_PENDING | existing validators pass; not changed this session |
 | 39–40 | UX / responsive | IMPLEMENTED_ACCEPTANCE_PENDING | login hydration, VA queue field mapping, 390 px review and VA pages; full sweep pending |
 | 41 | Security conservation | IMPLEMENTED_AND_VERIFIED (review pending) | authoritative roles on 49 route files; in-route guards on 13 proxy-only admin routes; portal/counsel banned denial; revoked-account acceptance 36+ requests denied with unchanged tables |
@@ -47,7 +59,9 @@ Migrations: **172** (170 existing + `20261130090000_va_task_supervised_lifecycle
 `CANONICAL_ACTIVITY_CORRELATION_PASS`, `FOUNDER_DASHBOARD_BROWSER_ACCEPTANCE_PASS`,
 `FOUNDER_FINANCIAL_AGGREGATES_PASS`, `FINANCIAL_EXCEPTION_REVIEW_WORKFLOW_PASS`.
 
-Not earned: `VA_OPERATIONAL_ACCEPTANCE_PASS` (VA task notifications absent),
+`VA_OPERATIONAL_ACCEPTANCE_PASS` (production-mode disposable acceptance at `4d3e46c0`/`9b37376d`/`6d75f5e4`, including notifications and banned-account denial),
+
+Not earned: `RON_STATUTORY_ACCEPTANCE_PASS`, `ITALY_APOSTILLE_FULFILLMENT_PASS` (see §23–24 rows),
 `ALLIANCE_MANAGEMENT_OPERATIONAL_ACCEPTANCE_PASS`, `ALLIANCE_PARTNER_OPERATIONAL_ACCEPTANCE_PASS`,
 `PROFESSIONAL_WORKSPACE_OPERATIONAL_ACCEPTANCE_PASS`, `ALL_NINE_WORKSPACES_OPERATIONALLY_VERIFIED`,
 and every international, notification, intelligence, hosted, deployment and live milestone.
@@ -62,4 +76,8 @@ and every international, notification, intelligence, hosted, deployment and live
 | al2 | `e2eb8469` | production | PASS 9/9 | Alliance operations; 172 migrations |
 | pro1 | `7a3059d5` | production | FAIL at professional submission | found the 428 handshake defect, fixed in `da982769` |
 | pro2 | `da982769` | production | PASS 9/9 | professional, Alliance, VA, revoked-account denial; checkout gate closed |
+| van1 | `4d3e46c0` | production | PASS 9/9 | VA notifications queued and dispatched (configuration-classified, none delivered); 173 migrations |
+| al3–al5 | `062f5504`–`ff3c2708` | production | FAIL → fixed → PASS | found fixture assigned_by placeholder and the fresh-install notary NOT NULL defect (migration 175) |
+| al6 | `9b37376d` | production | PASS 9/9 | governed qualification → eligible → real dispatch; decline; escalation |
+| pro4 | `6d75f5e4` | production | PASS 9/9 | professional handoff, attribution, tamper fail-closed, status visibility |
 | devfinal | `da982769` | development | PASS 9/9 | full synthetic commercial journey through final-balance invalidation, replacement-review API + browser, founder portfolio metrics, professional, Alliance, VA, revoked-account denial |
