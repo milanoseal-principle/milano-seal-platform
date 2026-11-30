@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { isVARole } from "@/lib/vaAuth";
 import { projectMatter } from "@/lib/va/vaProjection";
 import { recordSecurityEvent } from "@/lib/security/security-events";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export async function GET() {
   }
 
   const role =
-    ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+    await resolveServerRole(user);
 
   if (!isVARole(role)) {
     await recordSecurityEvent({

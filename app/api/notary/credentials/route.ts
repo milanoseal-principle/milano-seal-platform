@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -8,7 +9,7 @@ async function requireDashboardRole() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return null;
-  const role = ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+  const role = await resolveServerRole(user);
   const allowed = new Set(["founder", "founder_admin", "admin", "admin_operator", "ops_manager"]);
   return allowed.has(role) ? { user, role } : null;
 }

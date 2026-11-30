@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { persistEligibilityCheck } from "@/lib/alliance/operatorEligibilityGate";
+import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
+import { canVerifyAlliance } from "@/lib/alliance/verificationAuthority";
 
 export const runtime = "nodejs";
 
@@ -8,6 +10,9 @@ type Params = { params: Promise<{ id: string }> };
 
 // GET /api/admin/operators/[id] — operator profile + toolbelt + compliance + eligibility
 export async function GET(_req: NextRequest, { params }: Params) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const { id } = await params;
   const admin = createAdminClient();
 
@@ -35,6 +40,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
 // PATCH /api/admin/operators/[id] — update operator fields (admin-gated)
 export async function PATCH(req: NextRequest, { params }: Params) {
+  // In-route guard: the proxy checks disabled accounts but not banned ones.
+  const access = await requireOperatorApiAccess();
+  if (!access.ok) return access.response;
   const { id } = await params;
   const admin = createAdminClient();
 
@@ -54,6 +62,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     "notes",
   ] as const;
 
+  // Credential verification and standing decide routing eligibility, so they are restricted to
+  // administrator-level roles; execution and operations coordinators may edit contact and
+  // capability fields only.
+  const VERIFICATION_FIELDS = new Set(["onboarding_status", "background_verified", "identity_verified"]);
+  if (Object.keys(body).some(field => VERIFICATION_FIELDS.has(field)) && !canVerifyAlliance(access.role)) {
+    return NextResponse.json({ error: "VERIFICATION_AUTHORITY_REQUIRED" }, { status: 403 });
+  }
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const field of ALLOWED_FIELDS) {
     if (field in body) update[field] = body[field];

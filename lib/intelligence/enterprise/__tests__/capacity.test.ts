@@ -119,7 +119,7 @@ test("schema failure surfaces as unavailable", () => {
 // 21 + 22 + 24: Sources #1-#4 intact, integration honest-empty, no migration changes
 test("Sources #1-#4 wiring remains intact; integration honest-empty; no migration touched", () => {
   const page = readFileSync("app/dashboard/founder/page.tsx", "utf8");
-  for (const l of ["loadFounderMatterStateSnapshot", "loadFounderRevenueSnapshot", "loadFounderOrganizationSnapshot", "loadFounderRelationshipSnapshot", "loadFounderCapacitySnapshot"]) {
+  for (const l of ["loadFounderMatterStateSnapshot", "loadFinancialPortfolio", "loadFounderOrganizationSnapshot", "loadFounderRelationshipSnapshot", "loadFounderCapacitySnapshot"]) {
     assert.ok(new RegExp(l).test(page), `missing ${l}`);
   }
 });

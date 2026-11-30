@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logActivity } from "@/lib/activity";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const role = user.app_metadata?.role ?? user.app_metadata?.role;
+  const role = await resolveServerRole(user);
   if (role !== "founder_admin") {
     return NextResponse.json(
       { success: false, code: "FOUNDER_ONLY_PRICING_CONTROL" },

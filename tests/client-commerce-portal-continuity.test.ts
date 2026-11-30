@@ -36,7 +36,7 @@ test("portal home and invoice share one client-safe itemized pricing projection"
   assert.match(invoicePage, /Original Matter total/);
   assert.match(invoicePage, /Final Matter total/);
   assert.match(invoicePage, /50% retainer due now/);
-  assert.match(invoicePage, /Remaining balance/);
+  assert.match(invoicePage, /Final-balance obligation/);
   assert.match(invoiceRoute, /buildClientInvoiceSnapshot/);
 });
 

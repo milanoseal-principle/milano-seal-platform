@@ -1,6 +1,7 @@
 import {NOTIFICATION_COPY,type NotificationEvent} from '@/lib/notifications/orchestrator';
 import { Resend } from "resend";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
 import { classifyResendSendError, notificationIdempotencyKey, RESEND_NOTIFICATION_TAG } from "@/lib/notifications/deliveryTruth";
 
 const FROM = process.env.RESEND_FROM ?? "The Milano Seal™ <hello@themilanoseal.com>";
@@ -652,5 +653,84 @@ export async function reconcileCanonicalNotifications() {
  if(rows.error)throw Error('NOTIFICATION_DELIVERY_QUEUE_UNAVAILABLE');
  for(const row of rows.data??[]){const event=row.metadata?.event as NotificationEvent;const copy=NOTIFICATION_COPY[event];if(!copy||!row.deal_id)continue;const matter=await admin.from('deals').select('id,email,deal_id').eq('id',row.deal_id).maybeSingle();if(matter.error||!matter.data||matter.data.email?.trim().toLowerCase()!==row.recipient_email)continue;
  await sendOne({matterId:row.deal_id,matterReference:matter.data.deal_id??row.deal_id,recipient:row.recipient_email,type:row.type,subject:copy.subject,html:clientLifecycleEmailHtml(copy.subject,copy.body,matter.data.deal_id??row.deal_id)});}
- return {queued_batch:pending.data.length,delivery_batch:rows.data?.length??0,newly_uncertain:newlyUncertain,scope:'BOUNDED_CANONICAL_EVENT_BATCH'};
+ const vaBatch = await dispatchVaTaskNotifications(admin);
+ const allianceBatch = await dispatchAllianceAssignmentNotifications(admin);
+ return {queued_batch:pending.data.length,delivery_batch:rows.data?.length??0,va_task_batch:vaBatch,alliance_assignment_batch:allianceBatch,newly_uncertain:newlyUncertain,scope:'BOUNDED_CANONICAL_EVENT_BATCH'};
+}
+
+/**
+ * Internal VA task notifications (template va_task_lifecycle_v1), queued atomically by the
+ * va_task_events trigger. Each row is re-authorized at send time: the recipient must still
+ * be the task's assignee or assigner and must still resolve to an active role. Sending uses
+ * the shared claim/record path, so provider acceptance never counts as delivery.
+ */
+async function dispatchVaTaskNotifications(admin: ReturnType<typeof createAdminClient>) {
+  const rows = await admin.from("notifications")
+    .select("id,deal_id,recipient_email,type,subject,message,metadata")
+    .eq("template_id", "va_task_lifecycle_v1").in("delivery_status", ["pending", "failed"])
+    .is("send_claim", null).lt("delivery_attempts", 3).lte("next_send_at", new Date().toISOString())
+    .order("created_at").order("id").limit(50);
+  if (rows.error) throw Error("VA_NOTIFICATION_QUEUE_UNAVAILABLE");
+  let attempted = 0;
+  for (const row of rows.data ?? []) {
+    const meta = (row.metadata ?? {}) as { va_task_id?: string; recipient_user_id?: string };
+    if (!meta.va_task_id || !meta.recipient_user_id || !row.recipient_email) continue;
+    const task = await admin.from("va_tasks").select("assigned_to,assigned_by").eq("id", meta.va_task_id).maybeSingle();
+    if (task.error || !task.data || ![task.data.assigned_to, task.data.assigned_by].includes(meta.recipient_user_id)) continue;
+    const account = await admin.auth.admin.getUserById(meta.recipient_user_id);
+    const user = account.data?.user;
+    if (account.error || !user || user.email?.trim().toLowerCase() !== row.recipient_email) continue;
+    if (!(await resolveServerRole(user))) continue;
+    let reference = "VA task";
+    if (row.deal_id) {
+      const matter = await admin.from("deals").select("deal_id").eq("id", row.deal_id).maybeSingle();
+      reference = matter.data?.deal_id ?? row.deal_id;
+    }
+    const sent = await sendOne({
+      matterId: row.deal_id, matterReference: reference, recipient: row.recipient_email, type: row.type,
+      subject: String(row.subject ?? "VA task update"),
+      html: clientLifecycleEmailHtml(String(row.subject ?? "VA task update"), String(row.message ?? ""), reference),
+    });
+    if (sent) attempted++;
+  }
+  return { candidates: rows.data?.length ?? 0, attempted };
+}
+
+/**
+ * Alliance assignment notifications (template alliance_assignment_v1), queued atomically by the
+ * operator_assignment_events trigger. Re-authorized at send time: the recipient must still be the
+ * active account bound to the assignment's partner profile, or the operator who assigned it, and
+ * must still resolve to an active role.
+ */
+async function dispatchAllianceAssignmentNotifications(admin: ReturnType<typeof createAdminClient>) {
+  const rows = await admin.from("notifications")
+    .select("id,deal_id,recipient_email,type,subject,message,metadata")
+    .eq("template_id", "alliance_assignment_v1").in("delivery_status", ["pending", "failed"])
+    .is("send_claim", null).lt("delivery_attempts", 3).lte("next_send_at", new Date().toISOString())
+    .order("created_at").order("id").limit(50);
+  if (rows.error) throw Error("ALLIANCE_NOTIFICATION_QUEUE_UNAVAILABLE");
+  let attempted = 0;
+  for (const row of rows.data ?? []) {
+    const meta = (row.metadata ?? {}) as { assignment_id?: string; recipient_user_id?: string };
+    if (!meta.assignment_id || !meta.recipient_user_id || !row.recipient_email || !row.deal_id) continue;
+    const assignment = await admin.from("operator_assignments").select("operator_id,assigned_by,deal_id").eq("id", meta.assignment_id).maybeSingle();
+    if (assignment.error || !assignment.data || assignment.data.deal_id !== row.deal_id) continue;
+    const account = await admin.auth.admin.getUserById(meta.recipient_user_id);
+    const user = account.data?.user;
+    const email = user?.email?.trim().toLowerCase();
+    if (account.error || !user || email !== row.recipient_email || !(await resolveServerRole(user))) continue;
+    const boundPartner = await admin.from("operators").select("id").eq("user_id", user.id)
+      .eq("profile_id", assignment.data.operator_id).eq("is_active", true).maybeSingle();
+    const isAssigner = String(assignment.data.assigned_by ?? "").trim().toLowerCase() === email;
+    if (!boundPartner.data && !isAssigner) continue;
+    const matter = await admin.from("deals").select("deal_id").eq("id", row.deal_id).maybeSingle();
+    const reference = matter.data?.deal_id ?? row.deal_id;
+    const sent = await sendOne({
+      matterId: row.deal_id, matterReference: reference, recipient: row.recipient_email, type: row.type,
+      subject: String(row.subject ?? "Alliance assignment update"),
+      html: clientLifecycleEmailHtml(String(row.subject ?? "Alliance assignment update"), String(row.message ?? ""), reference),
+    });
+    if (sent) attempted++;
+  }
+  return { candidates: rows.data?.length ?? 0, attempted };
 }

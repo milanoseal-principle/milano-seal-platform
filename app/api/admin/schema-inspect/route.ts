@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
 export async function GET() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  const role = (user?.app_metadata?.role ?? user?.app_metadata?.role) as string ?? "";
+  const role = user ? await resolveServerRole(user) : "";
   if (!user || !new Set(["founder", "founder_admin"]).has(role)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }

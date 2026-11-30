@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveServerRole } from "@/lib/auth/server-role";
 import { normalizeUserRole } from "@/lib/auth/roleRedirect";
+import { resolveAlliancePartner } from "@/lib/alliance/partnerContext";
 
 export const runtime = "nodejs";
 
@@ -54,19 +55,32 @@ export async function POST(
 
   // Alliance users may only author their own assignment transition. Top-level
   // operator roles can inspect/assist elsewhere, but this partner action route
-  // still never permits cross-operator mutation.
-  if (existing.operator_id !== user.id) {
+  // still never permits cross-operator mutation. operator_assignments.operator_id
+  // is an operator_profiles id, reached only through the user's bound account.
+  let profileId: string | null;
+  try {
+    profileId = (await resolveAlliancePartner(user.id, admin))?.profile_id ?? null;
+  } catch {
+    return NextResponse.json({ error: "ALLIANCE_IDENTITY_UNAVAILABLE" }, { status: 503 });
+  }
+  if (!profileId || existing.operator_id !== profileId) {
     return NextResponse.json({ error: "ASSIGNMENT_NOT_FOUND" }, { status: 404 });
   }
 
   const { data, error } = await admin.rpc("transition_dispatch_assignment", {
     p_assignment_id: assignmentId,
-    p_operator_id: user.id,
+    p_operator_id: profileId,
     p_action: action,
   });
 
   if (error || !data) {
     const message = String(error?.message ?? "");
+    if (message.includes("PARTNER_NOT_IN_GOOD_STANDING")) {
+      return NextResponse.json({ error: "PARTNER_NOT_IN_GOOD_STANDING" }, { status: 403 });
+    }
+    if (message.includes("CORRECTION_OPEN")) {
+      return NextResponse.json({ error: "CORRECTION_OPEN" }, { status: 409 });
+    }
     const conflict = message.includes("INVALID_ASSIGNMENT_TRANSITION");
     return NextResponse.json(
       { error: conflict ? "INVALID_ASSIGNMENT_TRANSITION" : "ASSIGNMENT_UPDATE_FAILED" },

@@ -14,6 +14,7 @@ import {
 import { professionalCanSubmit } from "@/lib/professional/profile";
 import { createReferralReference } from "@/lib/professional/referral";
 import { requireProfessional } from "@/lib/professional/server";
+import { INTAKE_SUBMISSION_COOKIE } from "@/lib/intake/durableSubmissionIdempotency";
 
 export const runtime = "nodejs";
 
@@ -63,12 +64,29 @@ export async function POST(request: NextRequest) {
     profile: context.profile,
     referralReference,
   });
-  const intakeRequest = new NextRequest(new URL("/api/intake", request.url), {
+  // The canonical public intake requires a durable submission token: the first
+  // call answers 428 and binds a fresh token in a cookie. The forwarded request
+  // previously dropped that cookie, so every professional submission failed.
+  // Re-submit the identical payload (same signed referral reference) with the
+  // bound token in the same request, so the durable claim/replay path applies.
+  // Client identity headers are forwarded so the public rate limit keys on the
+  // real caller.
+  const intakeBody = JSON.stringify(payload);
+  const forwarded: Record<string, string> = { "content-type": "application/json" };
+  for (const name of ["x-forwarded-for", "x-real-ip", "user-agent"]) {
+    const value = request.headers.get(name);
+    if (value) forwarded[name] = value;
+  }
+  const submitIntake = (token?: string) => canonicalIntakePost(new NextRequest(new URL("/api/intake", request.url), {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const response = await canonicalIntakePost(intakeRequest);
+    headers: token ? { ...forwarded, cookie: `${INTAKE_SUBMISSION_COOKIE}=${token}` } : forwarded,
+    body: intakeBody,
+  }));
+  let response = await submitIntake();
+  if (response.status === 428) {
+    const token = response.cookies.get(INTAKE_SUBMISSION_COOKIE)?.value;
+    if (token) response = await submitIntake(token);
+  }
   const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
     return NextResponse.json(

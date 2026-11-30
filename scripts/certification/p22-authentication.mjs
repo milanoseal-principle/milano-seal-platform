@@ -1,8 +1,8 @@
 #!/usr/bin/env -S node --import tsx
-import {writeFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync} from 'node:fs';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {certificationRun,isolatedCanonicalDatabase,wiseFixtures} from './shared.mjs';
+import {certificationRun,isolatedCanonicalDatabase,wiseFixtures,syntheticIdentifierLock} from './shared.mjs';
 import {projectQuoteRouteIntelligence} from '../../lib/pricing/destinationDocumentQuoteIntelligence.ts';
 import {versionBytes} from '../../lib/documents/versions.ts';
 import {prepareAuthenticationMatter} from './release-chain-fixture.mjs';
@@ -36,10 +36,28 @@ try{
  await check('CASE_16','courier cannot bypass custody release',async()=>{const shipment=randomUUID();await db.query("insert into shippo_shipments(id,matter_id,shippo_rate_id,rate_status) values($1,$2,'SIM-RATE','SHIPPING_RATE_SELECTED')",[shipment,matter]);await assert.rejects(()=>db.query('select claim_final_delivery_label($1,$2,$3)',[actor,matter,shipment]),/EXACT_DOCUMENT_RELEASE/);});
  await check('CASE_17','wrong release version rejected',async()=>assert.rejects(()=>release([returned]),/RELEASE_VERSION|COMPLETE_RELEASE/));
  await check('CASE_18','valid exact chain releases once with actual custody',async()=>{await versionBytes(admin,matter,returned);const first=(await release([final])).rows[0].result;assert.equal((await release([final])).rows[0].result.hash,first.hash);assert.equal(Number((await db.query("select count(*) n from custody_ledger where deal_id=$1 and event='DOC_RELEASE_CONFIRMED'",[matter])).rows[0].n),1);report.release_custody_hash=first.hash;});
+ await check('CASE_19','Florida-origin Italy-bound Power of Attorney: route review stays governed and the exact chain releases once',async()=>{
+  const italyRoute=projectQuoteRouteIntelligence({destination_country:'Italy',origin_state:'Florida',document_type:'Power of Attorney'});
+  report.italy_route={review_required:italyRoute.reviewRequired,review_codes:italyRoute.reviewCodes};
+  const italy=await prepareAuthenticationMatter(db,f,actor,{destination_country:'Italy'});
+  const c=await italy.chain();
+  // Storage reads must come from this fixture's own synthetic object store.
+  const italyAdmin={...admin,storage:{from(){return {download:async path=>({data:new Blob([italy.bytes.get(path)??Buffer.from('missing')]),error:null})};}}};
+  await versionBytes(italyAdmin,italy.matter,c.returned);
+  // Italy-bound release requires a confirmed codice fiscale identifier lock.
+  await assert.rejects(()=>italy.release([c.final]),/IDENTIFIER_LOCK_REQUIRED/);
+  assert.equal(Number((await db.query("select count(*) n from custody_ledger where deal_id=$1 and event='DOC_RELEASE_CONFIRMED'",[italy.matter])).rows[0].n),0);
+  await syntheticIdentifierLock(db,italy.matter,actor);
+  const first=(await italy.release([c.final])).rows[0].result;
+  assert.equal((await italy.release([c.final])).rows[0].result.hash,first.hash);
+  assert.equal(Number((await db.query("select count(*) n from custody_ledger where deal_id=$1 and event='DOC_RELEASE_CONFIRMED'",[italy.matter])).rows[0].n),1);
+  assert.equal((await db.query('select destination_country from deals where id=$1',[italy.matter])).rows[0].destination_country,'Italy');
+  report.italy_release_custody_hash=first.hash;
+ });
  report.registry_hash_after=registryHash();assert.equal(report.registry_hash_after,report.registry_hash_before);Object.assign(report,{matter_id:matter,origin:'Florida',destination:'France',document_type:'Power of Attorney',authority_id:authority,submission_reference:'SIM-AUTHORITY-SUBMISSION',source_version_id:source,submitted_version_id:submitted,returned_version_id:returned,release_version_id:final,versions:(await db.query('select id,stage,file_hash,parent_version_id,approval_status from document_versions where matter_id=$1 order by id',[matter])).rows,scope:'SYNTHETIC_ISSUING_AUTHORITY_NOT_LEGAL_ACCEPTANCE',status:'PASS'});
  const policy=randomUUID();await db.query("insert into policy_versions(id,policy_type,version,effective_at,status,content_sha256,content_reference,required_surfaces,created_by) values($1,'TERMS_OF_SERVICE','SIM-RESTORE','2026-01-01','active',$2,'simulation:policy',array['simulation'],$3)",[policy,'d'.repeat(64),actor]);
  await db.query("insert into policy_acceptances(policy_version_id,policy_type,version,content_sha256,effective_at,actor_user_id,matter_id,surface,required,idempotency_key) values($1,'TERMS_OF_SERVICE','SIM-RESTORE',$2,'2026-01-01',$3,$4,'simulation',true,$5)",[policy,'d'.repeat(64),actor,matter,'SIM-POLICY-'+policy]);
  await db.query("insert into referral_ledger(matter_id,source_type,attribution_status,utm_source) values($1,'utm','captured','simulation-only')",[matter]);
  await db.query('select queue_matter_notification($1,$2,$3,$4,null)',[matter,'intake_received','Synthetic restore notice','Simulation only; no provider transmission']);
- if(report.status==='PASS'){const archive=await db.dumpDataDir();const data=Buffer.from(await archive.arrayBuffer());report.synthetic_archive_sha256=createHash('sha256').update(data).digest('hex');writeFileSync('artifacts/certification/p22-synthetic-db.tar.gz',data);}
+ if(report.status==='PASS'){const archive=await db.dumpDataDir();const data=Buffer.from(await archive.arrayBuffer());report.synthetic_archive_sha256=createHash('sha256').update(data).digest('hex');mkdirSync('artifacts/certification',{recursive:true});writeFileSync('artifacts/certification/p22-synthetic-db.tar.gz',data);}
 }catch(error){report.status='FAIL';if(!report.failures.length)report.failures.push({id:'HARNESS',message:String(error.message).slice(0,240)});process.exitCode=1;console.error('P22 failed: '+report.failures.at(-1).message);}finally{await db?.close();run.save();console.log(`P22 ${report.status}: ${report.checks.filter(c=>c.status==='PASS').length} checks; live_certification=false.`);}

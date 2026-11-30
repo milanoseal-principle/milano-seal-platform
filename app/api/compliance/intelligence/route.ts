@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export async function GET() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const role = ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+  const role = await resolveServerRole(user);
   if (!["founder_admin", "admin_operator"].includes(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

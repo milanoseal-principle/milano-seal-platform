@@ -108,7 +108,7 @@ test("integration loader reuses Health Center, read-only, no provider calls, fou
 test("Sources #1-#5 wiring intact; no duplicate integration engine", () => {
   const page = readFileSync("app/dashboard/founder/page.tsx", "utf8");
   for (const l of [
-    "loadFounderMatterStateSnapshot", "loadFounderRevenueSnapshot", "loadFounderOrganizationSnapshot",
+    "loadFounderMatterStateSnapshot", "loadFinancialPortfolio", "loadFounderOrganizationSnapshot",
     "loadFounderRelationshipSnapshot", "loadFounderCapacitySnapshot", "loadFounderIntegrationSnapshot",
   ]) {
     assert.ok(new RegExp(l).test(page), `missing ${l}`);

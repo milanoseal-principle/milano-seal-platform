@@ -35,7 +35,11 @@ test("portal payment renders the reviewed Matter summary before payment controls
 
 test("unapproved smart pricing never publishes an invented zero-dollar invoice to the authenticated portal", () => {
   assert.match(invoiceApi, /quote_approved_at/);
-  assert.match(invoiceApi, /invoice: approved \? buildClientInvoiceSnapshot\(invoiceRow\) : null/);
+  assert.match(
+    invoiceApi,
+    /invoice: approved \? \{ \.\.\.buildClientInvoiceSnapshot\(invoiceRow\), financialProjection: finance\?\.projection \?\? null \} : null/,
+  );
+  assert.match(invoiceApi, /const finance = approved \? await loadMatterFinance\(admin, invoiceRow\) : null;/);
   assert.match(summary, /Pricing pending review/);
   assert.match(summary, /itemized Pro Forma and Wise payment instructions/);
 });

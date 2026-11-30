@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveServerRole } from "@/lib/auth/server-role";
+import { resolveAlliancePartner } from "@/lib/alliance/partnerContext";
 
 export const runtime = "nodejs";
 
@@ -36,14 +38,25 @@ export async function GET() {
   }
 
   const role =
-    ((user.app_metadata?.role ?? user.app_metadata?.role) as string) ?? "";
+    await resolveServerRole(user);
   if (!ALLOWED_ROLES.includes(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const admin = createAdminClient();
 
-  // Matter-scoped: only assignments where operator_id = current authenticated user.
+  // operator_assignments.operator_id references operator_profiles(id). The
+  // verified user reaches that profile only through their active, bound
+  // Alliance account (auth user -> operators.user_id -> operators.profile_id).
+  let profileId: string | null;
+  try {
+    profileId = (await resolveAlliancePartner(user.id, admin))?.profile_id ?? null;
+  } catch {
+    return NextResponse.json({ error: "Alliance identity unavailable" }, { status: 503 });
+  }
+  if (!profileId) return NextResponse.json({ jobs: [] });
+
+  // Matter-scoped: only assignments on the partner's own bound profile.
   // No cross-operator visibility, no client PII, no financial margins.
   const { data: assignments, error } = await admin
     .from("operator_assignments")
@@ -54,7 +67,7 @@ export async function GET() {
          deal_status, scheduled_at
        )`,
     )
-    .eq("operator_id", user.id)
+    .eq("operator_id", profileId)
     .not("assignment_status", "in", '("declined","reassigned","cancelled")')
     .order("created_at", { ascending: false })
     .limit(50);

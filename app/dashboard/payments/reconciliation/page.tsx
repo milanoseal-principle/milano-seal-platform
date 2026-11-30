@@ -37,6 +37,7 @@ type ReplacementReview = {
   released: boolean | null;
   delivery: string | null;
   review: { actor_id: string; occurred_at: string; new_value: { disposition: string; notes: string } } | null;
+  unresolved?: boolean;
 };
 
 
@@ -209,9 +210,12 @@ export default function WiseReconciliationCommandPage() {
 
         {replacementReviews.length > 0 && <section aria-labelledby="replacement-reviews" className="mt-7 space-y-4">
           <h2 id="replacement-reviews" className="text-xl font-semibold">Final-balance replacement reviews</h2>
-          <p className="text-sm text-white/65">Latest 100 invalidation events. Review findings do not authorize collection.</p>
+          <p className="text-sm text-white/65">Every unresolved invalidation event, oldest first, then the latest 100 reviewed and financially cleared. Review findings do not authorize collection, establish financial clearance or erase invalidation evidence.</p>
           {replacementReviews.map(entry => <article key={entry.id} className="rounded-xl border border-white/10 p-4">
             <h3 className="font-semibold">{entry.reference}</h3>
+            {entry.unresolved !== false && <p className="text-xs uppercase tracking-[0.18em] text-amber-200/85">
+              {entry.review ? "Findings recorded · financial state unresolved" : "Review required · financial state unresolved"}
+            </p>}
             <p className="text-sm">{entry.metadata?.kind} {entry.metadata?.currency && entry.metadata.amount != null
               ? money(entry.metadata.amount, entry.metadata.currency) : ""} · {when(entry.occurred_at)}</p>
             <p className="break-all text-sm">Wise resource {entry.source_reference ?? "Unavailable"} · {entry.evidence_reference ?? "Evidence locator unavailable"}</p>

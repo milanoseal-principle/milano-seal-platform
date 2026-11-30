@@ -13,7 +13,7 @@ import { handleCounselOperatorPost } from "@/lib/counsel/operator-actions";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { readAppRole } from "@/lib/auth/server-role";
+import { resolveServerRole } from "@/lib/auth/server-role";
 import { isOperatorOrFounder } from "@/lib/security/access-control";
 import { sendCounselInquiryAlerts } from "@/lib/notifications/transactionalEmailAlerts";
 import {
@@ -26,7 +26,7 @@ async function allowed() {
   const {
     data: { user },
   } = await client.auth.getUser();
-  return isOperatorOrFounder(readAppRole(user)) ? user?.id : null;
+  return user && isOperatorOrFounder(await resolveServerRole(user)) ? user.id : null;
 }
 export async function GET(request: Request) {
   if (!(await allowed()))

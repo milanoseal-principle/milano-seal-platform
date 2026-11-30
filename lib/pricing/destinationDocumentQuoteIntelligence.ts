@@ -24,6 +24,7 @@ import {
   evaluateAuthorityFreshness,
   type DocumentOriginCategory,
 } from "@/lib/international-execution/operationalGovernance";
+import { classifyJurisdiction, resolveJurisdiction } from "@/lib/jurisdictions/registry";
 
 export type QuoteRouteType =
   | "domestic_execution"
@@ -55,6 +56,7 @@ export type QuoteReceivingAuthorityType =
 export type QuoteRouteReviewCode =
   | "ROUTE_DESTINATION_UNRESOLVED"
   | "ROUTE_DESTINATION_NOT_IN_REGISTRY"
+  | "ROUTE_DESTINATION_RESTRICTED"
   | "ROUTE_DOCUMENT_TYPE_UNRESOLVED"
   | "ROUTE_DOCUMENT_CLASSIFICATION_REVIEW"
   | "ROUTE_ORIGIN_UNRESOLVED"
@@ -275,6 +277,15 @@ export function projectQuoteRouteIntelligence(
     flag(
       "ROUTE_DESTINATION_NOT_IN_REGISTRY",
       "Destination is not present in the governed country execution registry.",
+    );
+  }
+  // The canonical jurisdiction registry marks sanctioned jurisdictions restricted; that is an
+  // explicit compliance hold, independent of whether destination intelligence exists.
+  const jurisdiction = destination ? resolveJurisdiction(destination) : null;
+  if (jurisdiction && classifyJurisdiction(jurisdiction).availability === "restricted") {
+    flag(
+      "ROUTE_DESTINATION_RESTRICTED",
+      "Destination is restricted pending sanctions and compliance screening; no corridor may be quoted.",
     );
   }
 

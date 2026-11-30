@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
 import { persistEligibilityCheck } from "@/lib/alliance/operatorEligibilityGate";
+import { canVerifyAlliance } from "@/lib/alliance/verificationAuthority";
 
 export const runtime = "nodejs";
 
@@ -26,6 +27,11 @@ export async function PATCH(req: NextRequest) {
 
   const { operator_id, tool_name, status, completion_pct } = body;
 
+  // Marking a tool verified counts toward routing eligibility: administrators only.
+  if (status === "verified" && !canVerifyAlliance(access.role)) {
+    return NextResponse.json({ error: "VERIFICATION_AUTHORITY_REQUIRED" }, { status: 403 });
+  }
+
   if (!operator_id || !tool_name || !status) {
     return NextResponse.json(
       { error: "operator_id, tool_name, and status are required" },
@@ -47,7 +53,7 @@ export async function PATCH(req: NextRequest) {
     .single();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: "TOOLBELT_UPDATE_FAILED" }, { status: 500 });
   }
 
   // Re-evaluate eligibility after toolbelt change

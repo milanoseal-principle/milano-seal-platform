@@ -1,5 +1,5 @@
 #!/usr/bin/env -S node --import tsx
-import {writeFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync} from 'node:fs';
 import {randomUUID,createHash} from 'node:crypto';
 import {certificationRun,isolatedCanonicalDatabase,wiseFixtures} from './shared.mjs';
 import {evaluateRonStatutoryEvidence,providerEventLifecycle} from '../../lib/ron/evidence.ts';
@@ -59,5 +59,5 @@ const evidence={provider_reference:'SIM-'+session,provider_evidence_reference:'f
  await check('CORRECTION_PROGRESSION','historical completion cannot advance corrected session',async()=>{await assert.rejects(()=>db.query("update deals set status='apostille_processing',deal_status='apostille_processing' where id=$1",[matter]),/RON_CURRENT_COMPLETION_AND_EVIDENCE_REQUIRED|RON_COMPLETION_REQUIRED_BEFORE_EXECUTION_EXIT/);});
  await db.query("insert into retention_holds(matter_id,ron_session_id,hold_type,reason,placed_by) values($1,$2,'policy','Synthetic restore preservation hold',$3)",[matter,session,actor]);
  report.completion_state=(await db.query('select ron_lifecycle_state from ron_sessions where id=$1',[session])).rows[0].ron_lifecycle_state;
- if(report.status==='PASS'){const archive=await db.dumpDataDir();const data=Buffer.from(await archive.arrayBuffer());report.synthetic_archive_sha256=createHash('sha256').update(data).digest('hex');writeFileSync('artifacts/certification/p21-synthetic-db.tar.gz',data);}
+ if(report.status==='PASS'){const archive=await db.dumpDataDir();const data=Buffer.from(await archive.arrayBuffer());report.synthetic_archive_sha256=createHash('sha256').update(data).digest('hex');mkdirSync('artifacts/certification',{recursive:true});writeFileSync('artifacts/certification/p21-synthetic-db.tar.gz',data);}
 }catch(error){report.status='FAIL';if(!report.failures.length)report.failures.push({id:'HARNESS',message:String(error.message).slice(0,240)});process.exitCode=1;console.error('P21 failed: '+report.failures.at(-1).message);}finally{await db?.close();run.save();console.log(`P21 ${report.status}: ${report.checks.filter(c=>c.status==='PASS').length} checks; live_certification=false.`);}

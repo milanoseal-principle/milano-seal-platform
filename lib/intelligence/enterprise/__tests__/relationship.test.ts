@@ -127,7 +127,7 @@ test("schema failure surfaces as unavailable, not fake zeros", () => {
 // 22 + 23 + 24: Sources #1-#3 intact; capacity/integration honest-empty
 test("Sources #1-#3 wiring remains intact and capacity/integration stay empty", () => {
   const page = readFileSync("app/dashboard/founder/page.tsx", "utf8");
-  for (const l of ["loadFounderMatterStateSnapshot", "loadFounderRevenueSnapshot", "loadFounderOrganizationSnapshot", "loadFounderRelationshipSnapshot"]) {
+  for (const l of ["loadFounderMatterStateSnapshot", "loadFinancialPortfolio", "loadFounderOrganizationSnapshot", "loadFounderRelationshipSnapshot"]) {
     assert.ok(new RegExp(l).test(page), `missing ${l}`);
   }
   const section = readFileSync("components/founder/EnterpriseIntelligenceSection.tsx", "utf8");

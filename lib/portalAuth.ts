@@ -1,6 +1,6 @@
 import { readAllKeyset } from '@/lib/data/keyset';
 import { emailsMatch, normalizeEmail } from "@/lib/auth/clientAccount";
-import { readAppRole } from "@/lib/auth/server-role";
+import { resolveServerRole } from "@/lib/auth/server-role";
 import { isRouteAllowedForRole } from "@/lib/auth/roleRedirect";
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -48,7 +48,12 @@ export interface PortalDeal {
 }
 
 export async function getAllClientDeals(
-  dependencies = { session: createServerClient, admin: createAdminClient },
+  dependencies: {
+    session: typeof createServerClient;
+    admin: typeof createAdminClient;
+    // Authoritative by default: disabled and banned accounts resolve to no role.
+    resolveRole?: (user: NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof createServerClient>>["auth"]["getUser"]>>["data"]["user"]>) => Promise<string>;
+  } = { session: createServerClient, admin: createAdminClient },
 ): Promise<{
   email: string;
   deals: PortalDeal[];
@@ -57,12 +62,9 @@ export async function getAllClientDeals(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (
-    !user?.email ||
-    !user.email_confirmed_at ||
-    !isRouteAllowedForRole("/portal", readAppRole(user))
-  )
-    return null;
+  if (!user?.email || !user.email_confirmed_at) return null;
+  const role = await (dependencies.resolveRole ?? resolveServerRole)(user);
+  if (!isRouteAllowedForRole("/portal", role)) return null;
 
   const email = normalizeEmail(user.email);
   const emailPattern = email.replace(/[\\%_]/g, "\\$&");

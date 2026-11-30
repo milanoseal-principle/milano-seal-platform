@@ -4,6 +4,7 @@ import { isDiscountEngineEnabled } from "@/lib/discounts/env";
 import { canCreateDiscountRequest } from "@/lib/discounts/permissions";
 import { createDiscountRequest } from "@/lib/discounts/requests";
 import type { DiscountRequestType } from "@/lib/discounts/types";
+import { resolveServerRole } from "@/lib/auth/server-role";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const role = (user.app_metadata?.role ?? user.app_metadata?.role) as string | undefined;
+  const role = await resolveServerRole(user);
   if (!canCreateDiscountRequest(role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }

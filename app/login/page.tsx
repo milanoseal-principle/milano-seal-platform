@@ -5,6 +5,7 @@ import {
   Suspense,
   useState,
   useEffect,
+  useRef,
   type ErrorInfo,
   type ReactNode,
 } from "react";
@@ -161,6 +162,19 @@ function LoginInner() {
   const [showPwd, setShowPwd] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Until React hydrates, the form has no submit handler: a click would make
+  // the browser natively reload /login and silently discard the attempt. Keep
+  // submission disabled until hydrated and adopt anything typed beforehand.
+  const [hydrated, setHydrated] = useState(false);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const typedEmail = emailRef.current?.value ?? "";
+    const typedPassword = passwordRef.current?.value ?? "";
+    if (typedEmail) setEmail(typedEmail);
+    if (typedPassword) setPassword(typedPassword);
+    setHydrated(true);
+  }, []);
   const [destinationReady, setDestinationReady] = useState(false);
   const [pendingNav, setPendingNav] = useState<{ redirect: string; role?: string } | null>(null);
 
@@ -350,6 +364,7 @@ function LoginInner() {
             <div style={{ marginBottom: 12 }}>
               <label htmlFor="ms-email" className="ms-flbl">Email Address</label>
               <input
+                ref={emailRef}
                 id="ms-email"
                 className="ms-fi"
                 type="email"
@@ -366,6 +381,7 @@ function LoginInner() {
               <label htmlFor="ms-password" className="ms-flbl">Password</label>
               <div className="ms-pwd-wrap">
                 <input
+                  ref={passwordRef}
                   id="ms-password"
                   className="ms-fi"
                   type={showPwd ? "text" : "password"}
@@ -388,8 +404,8 @@ function LoginInner() {
 
             {error && <div className="ms-err">{error}</div>}
 
-            <button type="submit" className="ms-submit-btn" disabled={loading}>
-              {loading ? <><span className="ms-spinner" />Verifying…</> : "Continue Securely"}
+            <button type="submit" className="ms-submit-btn" disabled={loading || !hydrated} aria-busy={!hydrated || loading}>
+              {loading ? <><span className="ms-spinner" />Verifying…</> : hydrated ? "Continue Securely" : "Preparing secure sign-in…"}
             </button>
           </form>
 
