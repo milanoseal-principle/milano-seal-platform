@@ -48,7 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
-740 source files (411 pages and 329 handlers).
+741 source files (411 pages and 330 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
@@ -106,6 +106,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/admin/matters/[id]/status` | API | POST | `app/api/admin/matters/[id]/status/route.ts` | L1 |
 | `/api/admin/move` | API | POST | `app/api/admin/move/route.ts` | L1 |
 | `/api/admin/operators/[id]/approve` | API | POST | `app/api/admin/operators/[id]/approve/route.ts` | L1 |
+| `/api/admin/operators/[id]/compliance` | API | POST | `app/api/admin/operators/[id]/compliance/route.ts` | L1 |
 | `/api/admin/operators/[id]/eligibility` | API | POST | `app/api/admin/operators/[id]/eligibility/route.ts` | L1 |
 | `/api/admin/operators/[id]` | API | GET, PATCH | `app/api/admin/operators/[id]/route.ts` | L1 |
 | `/api/admin/operators/accounts/[id]/binding` | API | POST | `app/api/admin/operators/accounts/[id]/binding/route.ts` | L1 |

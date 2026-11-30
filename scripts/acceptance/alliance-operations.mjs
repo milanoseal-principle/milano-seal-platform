@@ -1,8 +1,7 @@
 // Alliance management and partner workspace acceptance against the disposable stack.
-// Real Auth, real admin/dispatch/alliance APIs and canonical RPCs. The only fixtures are
-// (a) the Alliance `operators` account row, which onboarding creates outside these APIs,
-// and (b) one assignment created through the canonical assign_dispatch_request RPC so the
-// partner-side lifecycle can be exercised without fabricating eligibility evidence.
+// Real Auth, real admin/dispatch/alliance APIs and canonical RPCs. The only fixture is the
+// Alliance `operators` account row, which onboarding creates outside these APIs. Eligibility is
+// reached only through administrator verification APIs; work is assigned by the real route.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
@@ -39,8 +38,8 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     }), "create operator profile");
     const profileId = created.operator?.id ?? created.profile?.id ?? created.id;
     assert.ok(profileId, "profile id returned");
-    const { data: toolbelt } = await admin.from("operator_compliance_status").select("operator_id").eq("operator_id", profileId);
-    assert.equal(toolbelt?.length, 1, "compliance record provisioned with the profile");
+    const { data: complianceRecord } = await admin.from("operator_compliance_status").select("operator_id").eq("operator_id", profileId);
+    assert.equal(complianceRecord?.length, 1, "compliance record provisioned with the profile");
     assert.equal((await post(partner, "/api/admin/operators", { full_name: "x", email: "x@example.invalid" })).status(), 403, "partner cannot register partners");
 
     evidence.allianceStage = "account-binding";
@@ -71,14 +70,29 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal(noAssignments, 0, "no work assigned to an ineligible partner");
     assert.equal((await post(partner, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId })).status(), 403, "partner cannot dispatch");
 
+    evidence.allianceStage = "governed-qualification";
+    const operator = await login(credentials.get("operator"));
+    const patchProfile = (session, data) => session.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data, maxRedirects: 0 });
+    const { data: tools } = await admin.from("toolbelt_item_definitions").select("tool_name");
+    const toolbelt = (session, tool_name, status) => session.patch(origin + "/api/alliance/operator/toolbelt", {
+      headers: { origin }, data: { operator_id: profileId, tool_name, status }, maxRedirects: 0 });
+    assert.equal((await toolbelt(operator, tools[0].tool_name, "verified")).status(), 403, "coordinator cannot verify Tool Belt items");
+    assert.equal((await toolbelt(operator, tools[0].tool_name, "pending")).status(), 200, "coordinator may mark an item pending");
+    for (const { tool_name } of tools) assert.equal((await toolbelt(founderAdmin, tool_name, "verified")).status(), 200, `verify ${tool_name}`);
+    const compliance = (session, data) => post(session, `/api/admin/operators/${profileId}/compliance`, data);
+    assert.equal((await compliance(operator, { e_o_insurance_verified: true, notes: "x" })).status(), 403, "coordinator cannot record compliance");
+    const partial = await json(await compliance(founderAdmin, { e_o_insurance_verified: true, background_check_passed: true, notes: "Synthetic: insurance and background reviewed" }), "partial compliance");
+    assert.equal(partial.compliance_ready, false, "readiness requires every required item");
+    const complete = await json(await compliance(founderAdmin, { notary_commission_verified: true, data_handling_agreement: true, notes: "Synthetic: commission and data agreement reviewed" }), "complete compliance");
+    assert.equal(complete.compliance_ready, true);
+    assert.equal((await patchProfile(operator, { identity_verified: true })).status(), 403, "coordinator cannot verify identity");
+    assert.equal((await patchProfile(founderAdmin, { identity_verified: true })).status(), 200);
+    const ready = await json(await post(founderAdmin, `/api/admin/operators/${profileId}/eligibility`), "eligibility after qualification");
+    assert.deepEqual([ready.eligible, ready.blockers], [true, []], "eligible only after governed verification");
+
     evidence.allianceStage = "partner-assignment-lifecycle";
-    // Fixture: canonical RPC, bypassing only the eligibility facts we refuse to fabricate.
-    const { data: assignedDispatch, error: assignError } = await admin.rpc("assign_dispatch_request", {
-      // The dispatch route records the assigning operator's verified email (auth.actor).
-      p_dispatch_id: dispatchId, p_operator_id: profileId, p_assigned_by: credentials.get("release-founder").email,
-    });
-    assert.equal(assignError, null);
-    const assignmentId = assignedDispatch.assignment_id;
+    const assigned = await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId }), "assign eligible partner");
+    const assignmentId = assigned.dispatch.assignment_id;
     assert.ok(assignmentId);
 
     const jobs = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "partner jobs");
@@ -154,7 +168,6 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.ok(JSON.stringify(refreshed).includes(assignmentId), "completed assignment stays visible to its partner");
 
     evidence.allianceStage = "credential-verification-authority";
-    const operator = await login(credentials.get("operator"));
     const coordinatorVerify = await partner.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true } });
     assert.equal(coordinatorVerify.status(), 403, "partner cannot verify credentials");
     const opVerify = await operator.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true }, maxRedirects: 0 });
@@ -168,7 +181,16 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     evidence.allianceStage = "suspension";
     const second = await json(await post(founderAdmin, "/api/dispatch/request", { matter_id: matterId, requested_service: "execution" },
       { "idempotency-key": randomUUID() }), "second dispatch request");
-    const { data: secondAssigned } = await admin.rpc("assign_dispatch_request", { p_dispatch_id: second.dispatch.id, p_operator_id: profileId, p_assigned_by: assignerEmail });
+    const secondAssigned = (await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: second.dispatch.id, operator_id: profileId }), "assign second")).dispatch;
+    evidence.allianceStage = "decline-and-escalation";
+    const third = await json(await post(founderAdmin, "/api/dispatch/request", { matter_id: matterId, requested_service: "execution" },
+      { "idempotency-key": randomUUID() }), "third dispatch request");
+    const thirdAssigned = (await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: third.dispatch.id, operator_id: profileId }), "assign third")).dispatch;
+    assert.equal((await json(await post(partner, `/api/alliance/jobs/${thirdAssigned.assignment_id}/action`, { action: "decline" }), "decline offer")).dispatch.status, "declined");
+    assert.equal((await post(partner, "/api/dispatch/escalate", { dispatch_id: third.dispatch.id, reason: "x" })).status(), 403, "partner cannot escalate");
+    const escalated = await json(await post(founderAdmin, "/api/dispatch/escalate", { dispatch_id: third.dispatch.id, reason: "Synthetic: no qualified partner accepted" }), "escalate");
+    assert.equal(escalated.dispatch?.status ?? escalated.status, "escalated");
+    evidence.allianceStage = "suspension";
     assert.equal((await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { onboarding_status: "suspended" } })).status(), 200);
     const suspendedAccept = await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" });
     assert.equal(suspendedAccept.status(), 403, "suspended partner cannot accept");
@@ -226,7 +248,9 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
       suspension: "suspended partner cannot accept; eligibility re-evaluated with blocker",
       commissionVerification: "public application; partner denied; invalid status rejected; admin review persisted",
       revocation: "admin-only with reason; revoked partner sees and does nothing",
-      fixtures: ["operators account row", "assignment via canonical assign_dispatch_request"],
+      fixtures: ["operators account row (created by onboarding outside these APIs)"],
+      qualification: "Tool Belt, compliance and identity verified by an administrator via API (coordinator denied) → eligible; real /api/dispatch/assign",
+      declineAndEscalation: "partner declined an offer; operator escalated (partner denied)",
       partnerAuthorityDenied: ["release", "financial-review", "pricing"],
       result: "PASS",
     };

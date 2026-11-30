@@ -33,7 +33,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const { operator_id, availability, reason, set_by = "operator" } = body;
+  // Attribution comes from the verified session, never the request body.
+  const { operator_id, availability, reason } = body;
+  const set_by = access.actor;
 
   if (!operator_id || !availability) {
     return NextResponse.json(

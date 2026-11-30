@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { persistEligibilityCheck } from "@/lib/alliance/operatorEligibilityGate";
 import { requireOperatorApiAccess } from "@/lib/auth/operatorApiAccess";
+import { canVerifyAlliance } from "@/lib/alliance/verificationAuthority";
 
 export const runtime = "nodejs";
 
@@ -65,8 +66,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // administrator-level roles; execution and operations coordinators may edit contact and
   // capability fields only.
   const VERIFICATION_FIELDS = new Set(["onboarding_status", "background_verified", "identity_verified"]);
-  const VERIFICATION_ROLES = new Set(["founder", "founder_admin", "admin", "admin_operator", "owner"]);
-  if (Object.keys(body).some(field => VERIFICATION_FIELDS.has(field)) && !VERIFICATION_ROLES.has(access.role)) {
+  if (Object.keys(body).some(field => VERIFICATION_FIELDS.has(field)) && !canVerifyAlliance(access.role)) {
     return NextResponse.json({ error: "VERIFICATION_AUTHORITY_REQUIRED" }, { status: 403 });
   }
   const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
