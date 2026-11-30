@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
+import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -62,6 +63,8 @@ const namespace = randomUUID();
 const clientEmail = `client.${namespace}@example.invalid`;
 const users = [];
 const credentials = new Map();
+const accountIds = new Map();
+const operationalRoles = new Set(["administrator", "virtual-assistant", "va-management"]);
 let browser;
 let server;
 let bucket;
@@ -183,7 +186,8 @@ try {
     });
     assert.ok(created.data.user?.id, "Isolated Auth user provisioning failed");
     users.push(created.data.user.id);
-    if (commercialRoles.has(label) || label === "administrator") credentials.set(label, { email, password });
+    if (commercialRoles.has(label) || operationalRoles.has(label)) credentials.set(label, { email, password });
+    accountIds.set(label, created.data.user.id);
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
@@ -274,6 +278,10 @@ try {
   assert.ok(releaseUser.data.user?.id);
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
+  if (credentials.has("virtual-assistant") && credentials.has("va-management")) {
+    stage = "va-task-lifecycle";
+    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence });
+  }
   if (appMode === "production") {
     // A production build must keep the local synthetic checkout closed: the
     // approved-checkout surface is only enabled for isolated development or an
@@ -304,6 +312,10 @@ try {
   // Retain only the explicitly generated migration diagnostic and current role.
   if (error instanceof Error && error.message.startsWith("Canonical migration failed")) {
     evidence.failedMigration = error.message;
+  }
+  // VA lifecycle assertions carry only HTTP statuses and synthetic task state.
+  if (stage === "va-task-lifecycle" && error instanceof Error) {
+    evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;
 } finally {
