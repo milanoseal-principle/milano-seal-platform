@@ -140,9 +140,13 @@ export function OperatorEventTimeline() {
                           {e.detail}
                         </p>
                       )}
-                      {e.deal_id && (
+                      {e.correlation === "unresolved" ? (
+                        <p className="font-mono text-[7px] uppercase tracking-[0.12em] text-[#C0563E] mt-0.5">
+                          Unresolved Matter correlation{e.matter_reference ? ` · ${e.matter_reference}` : ""}
+                        </p>
+                      ) : (e.matter_reference || e.deal_id) && (
                         <p className="font-mono text-[7px] text-[#2E2E2E] mt-0.5">
-                          {e.deal_id}
+                          {e.matter_reference ?? e.deal_id}
                         </p>
                       )}
                     </div>

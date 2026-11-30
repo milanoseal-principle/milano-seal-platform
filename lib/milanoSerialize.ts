@@ -126,6 +126,15 @@ export interface MilanoActivity {
   action: string;
   detail: string | null;
   created_at: string;
+  /** Readable Matter reference, when the event carried one. */
+  matter_reference: string | null;
+  /**
+   * "linked": correlated to a canonical Matter UUID.
+   * "unresolved": carried a Matter reference that could not be resolved —
+   *   an audit anomaly, never a successfully correlated Matter event.
+   * "unlinked": system event with no Matter identity.
+   */
+  correlation: "linked" | "unresolved" | "unlinked";
 }
 
 export function serializeActivityMS(
@@ -138,7 +147,17 @@ export function serializeActivityMS(
     action: (row.action as string) ?? "system",
     detail: (row.detail as string) ?? null,
     created_at: toIso(row.created_at) ?? new Date().toISOString(),
+    ...activityCorrelation(row),
   };
+}
+
+function activityCorrelation(row: Record<string, unknown>): Pick<MilanoActivity, "matter_reference" | "correlation"> {
+  const meta = (row.meta && typeof row.meta === "object" ? row.meta : {}) as Record<string, unknown>;
+  const reference = typeof meta.matter_reference === "string" ? meta.matter_reference : null;
+  const flagged = (meta.correlation as { status?: unknown } | undefined)?.status === "unresolved";
+  if (row.deal_id && !flagged) return { matter_reference: reference, correlation: "linked" };
+  if (flagged || reference) return { matter_reference: reference, correlation: "unresolved" };
+  return { matter_reference: null, correlation: "unlinked" };
 }
 
 function toIso(v: unknown): string | null {

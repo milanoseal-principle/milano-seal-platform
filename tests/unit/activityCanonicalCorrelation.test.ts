@@ -148,3 +148,96 @@ test("both intake activity writes use the persisted canonical UUID and persisted
   assert.doesNotMatch(source, /logActivity\(\{\s*deal_id,\s/);
   assert.match(source, /persisted review Matter returned no canonical id/);
 });
+
+// ---- Read path, classification and transition-independence ----------------
+
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { getActivityForDeal, resolveCanonicalMatterId } from "../../lib/activity";
+import { serializeActivityMS } from "../../lib/milanoSerialize";
+
+function readClient(opts: { deals: Record<string, string>; rows: Array<Record<string, unknown>>; fail?: "deals" | "activity" }) {
+  const seen: Array<{ table: string; column: string; value: unknown }> = [];
+  return {
+    seen,
+    client: {
+      from(table: string) {
+        const eqs: Array<[string, unknown]> = [];
+        const chain = {
+          select: () => chain,
+          order: () => chain,
+          limit: async () => {
+            if (opts.fail === "activity") return { data: null, error: { message: "x" } };
+            return { data: opts.rows.filter(r => eqs.every(([c, v]) => r[c] === v)), error: null };
+          },
+          eq: (column: string, value: unknown) => {
+            seen.push({ table, column, value });
+            eqs.push([column, value]);
+            return chain;
+          },
+          maybeSingle: async () => {
+            if (opts.fail === "deals") return { data: null, error: { message: "x" } };
+            const [[column, value]] = eqs;
+            const hit = Object.entries(opts.deals).find(([ref, id]) => (column === "id" ? id : ref) === value);
+            return { data: hit ? { id: hit[1] } : null, error: null };
+          },
+        };
+        return chain;
+      },
+    },
+  };
+}
+
+test("readers query activity by canonical UUID whether given the UUID or the readable reference", async () => {
+  const rows = [{ id: "a1", deal_id: MATTER_UUID, action: "created" }];
+  for (const input of [MATTER_UUID, MATTER_REF]) {
+    const { client, seen } = readClient({ deals: { [MATTER_REF]: MATTER_UUID }, rows });
+    const activity = await getActivityForDeal(input, 50, { client });
+    assert.equal(activity.length, 1, input);
+    const activityQuery = seen.find(q => q.table === "activity_logs");
+    assert.equal(activityQuery?.value, MATTER_UUID, "never queries the UUID column with a readable reference");
+  }
+});
+
+test("matter resolution distinguishes missing from failed", async () => {
+  assert.equal(await resolveCanonicalMatterId(MATTER_REF, readClient({ deals: {}, rows: [] })), null);
+  assert.equal(await resolveCanonicalMatterId(MATTER_REF, readClient({ deals: {}, rows: [], fail: "deals" })), "error");
+  const { value } = await silenced(() => getActivityForDeal(MATTER_REF, 5, readClient({ deals: { [MATTER_REF]: MATTER_UUID }, rows: [], fail: "activity" })));
+  assert.deepEqual(value, []);
+});
+
+test("serialized activity classifies unresolved events explicitly", () => {
+  const base = { id: "1", action: "created", created_at: "2026-11-30T00:00:00Z" };
+  assert.equal(serializeActivityMS({ ...base, deal_id: MATTER_UUID, meta: { matter_reference: MATTER_REF } }).correlation, "linked");
+  const unresolved = serializeActivityMS({ ...base, deal_id: null,
+    meta: { matter_reference: MATTER_REF, correlation: { status: "unresolved", reason: "reference_unresolved" } } });
+  assert.equal(unresolved.correlation, "unresolved");
+  assert.equal(unresolved.matter_reference, MATTER_REF);
+  assert.equal(serializeActivityMS({ ...base, deal_id: null, meta: null }).correlation, "unlinked");
+});
+
+test("no protected transition depends on the audit write outcome", () => {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (/\.(ts|tsx)$/.test(name)) files.push(path);
+    }
+  };
+  walk("app");
+  walk("lib");
+  const offenders = files.filter(file => file !== join("lib", "activity.ts")).filter(file => {
+    const source = readFileSync(file, "utf8");
+    return /(?:const|let|var)\s+\w+\s*=\s*(?:await\s+)?logActivity\(|if\s*\(\s*(?:!\s*)?\(?\s*await\s+logActivity\(|logActivity\([\s\S]{0,400}?\)\s*\.then\(/.test(source);
+  });
+  assert.deepEqual(offenders, [], "audit results are reported, never used to authorize or block a transition");
+});
+
+test("activity route resolves the canonical UUID and reports read failures honestly", () => {
+  const route = readFileSync(new URL("../../app/api/deals/[id]/activity/route.ts", import.meta.url), "utf8");
+  assert.match(route, /resolveCanonicalMatterId\(id/);
+  assert.match(route, /\.eq\("deal_id", canonical\)/);
+  assert.match(route, /status: 503/);
+  assert.doesNotMatch(route, /error: error\.message/);
+});

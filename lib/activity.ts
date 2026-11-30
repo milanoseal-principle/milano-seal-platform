@@ -147,9 +147,29 @@ export async function logActivity(
   }
 }
 
+/**
+ * Resolves a Matter identifier (canonical deals.id UUID or readable
+ * deals.deal_id reference) to the canonical UUID used by activity_logs.
+ * Returns null when no Matter exists; "error" when the lookup failed.
+ */
+export async function resolveCanonicalMatterId(
+  id: string,
+  deps: ActivityDeps = {},
+): Promise<string | null | "error"> {
+  const value = id.trim();
+  if (!value) return null;
+  const supabase = deps.client ?? createAdminClient();
+  const column = CANONICAL_UUID.test(value) ? "id" : "deal_id";
+  const { data, error } = await supabase.from("deals").select("id").eq(column, value).maybeSingle();
+  if (error) return "error";
+  const uuid = (data as { id?: unknown } | null)?.id;
+  return isCanonicalMatterUuid(uuid) ? uuid : null;
+}
+
 export async function getActivityForDeal(
   dealId: string,
-  limit = 100
+  limit = 100,
+  deps: ActivityDeps = {},
 ): Promise<
   Array<{
     id: string;
@@ -162,23 +182,29 @@ export async function getActivityForDeal(
   }>
 > {
   try {
-    const supabase = createAdminClient();
+    const supabase = deps.client ?? createAdminClient();
+    const canonical = await resolveCanonicalMatterId(dealId, { client: supabase });
+    if (canonical === "error") {
+      console.error("[activity] read failed:", { category: "matter_lookup_failed" });
+      return [];
+    }
+    if (!canonical) return [];
     const { data, error } = await supabase
       .from("activity_logs")
       .select("*")
-      .eq("deal_id", dealId)
+      .eq("deal_id", canonical)
       .order("created_at", { ascending: false })
       .limit(limit);
     if (error) {
-      console.error("[activity] read failed:", error.message);
+      console.error("[activity] read failed:", { category: "activity_read_failed" });
       return [];
     }
     return (data ?? []) as Awaited<ReturnType<typeof getActivityForDeal>>;
   } catch (err) {
-    console.error(
-      "[activity] read error:",
-      err instanceof Error ? err.message : err
-    );
+    console.error("[activity] read error:", {
+      category: "unexpected",
+      message: err instanceof Error ? err.message : String(err),
+    });
     return [];
   }
 }
