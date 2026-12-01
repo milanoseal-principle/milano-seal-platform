@@ -11,6 +11,7 @@ import { exerciseAllianceOperations } from "./alliance-operations.mjs";
 import { exerciseProfessionalOperations } from "./professional-operations.mjs";
 import { exerciseRonJourney, startSyntheticBlueNotary } from "./ron-journey.mjs";
 import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
+import { exerciseItalyJourney, startSyntheticShippo } from "./italy-journey.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -87,6 +88,7 @@ const cronSecret = randomUUID();
 // Loopback BlueNotary double with per-run synthetic credentials; the app never
 // reaches the real provider.
 const blueNotary = await startSyntheticBlueNotary();
+const shippo = await startSyntheticShippo();
 // Optional comma-separated operational stage filter for focused reruns; the
 // default runs every stage.
 const stageFilter = new Set((process.env.MILANO_ACCEPTANCE_STAGES ?? "").split(",").map(value => value.trim()).filter(Boolean));
@@ -104,6 +106,7 @@ function appEnvironment() {
     MS_LOCAL_APPROVED_CHECKOUT: "true",
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
     ...blueNotary.environment,
+    ...shippo.environment,
   };
 }
 
@@ -171,7 +174,13 @@ try {
   evidence.appMode = appMode;
   if (appMode === "production") {
     stage = "application-build";
-    buildApp();
+    // Iteration aid: reuse the previous production build when only acceptance scripts changed.
+    // Recorded in the evidence; a reused-build run is never certification evidence.
+    if (process.env.MILANO_ACCEPTANCE_REUSE_BUILD === "1" && existsSync(".next/BUILD_ID")) {
+      evidence.buildReused = true;
+    } else {
+      buildApp();
+    }
   }
   stage = "application-start";
   server = startApp();
@@ -322,6 +331,7 @@ try {
   for (const [name, exercise] of [
     ["ron-journey", () => exerciseRonJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, provider: blueNotary })],
     ["italy-fulfillment", () => exerciseItalyFulfillment({ browser, origin: appOrigin, admin, credentials, evidence, users })],
+    ["italy-journey", () => exerciseItalyJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, shippo })],
   ]) {
     if (commercialOnly || !runs(name)) continue;
     stage = name;
@@ -413,6 +423,7 @@ try {
     await once(server, "exit");
   }
   await blueNotary.close();
+  await shippo.close();
   evidence.completedAt = new Date().toISOString();
   if (evidence.cleanupFailed) {
     evidence.result = "FAIL";
