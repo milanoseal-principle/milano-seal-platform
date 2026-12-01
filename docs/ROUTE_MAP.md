@@ -151,8 +151,8 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/alliance/documents` | API | GET | `app/api/alliance/documents/route.ts` | L1 |
 | `/api/alliance/intake-links` | API | GET, POST | `app/api/alliance/intake-links/route.ts` | L1 |
 | `/api/alliance/jobs/[id]/action` | API | POST | `app/api/alliance/jobs/[id]/action/route.ts` | L1 |
-| `/api/alliance/jobs/[id]/evidence` | API | POST | `app/api/alliance/jobs/[id]/evidence/route.ts` | L0 |
-| `/api/alliance/jobs/[id]/report` | API | GET, POST | `app/api/alliance/jobs/[id]/report/route.ts` | L0 |
+| `/api/alliance/jobs/[id]/evidence` | API | POST | `app/api/alliance/jobs/[id]/evidence/route.ts` | L1 |
+| `/api/alliance/jobs/[id]/report` | API | GET, POST | `app/api/alliance/jobs/[id]/report/route.ts` | L1 |
 | `/api/alliance/jobs` | API | GET | `app/api/alliance/jobs/route.ts` | L1 |
 | `/api/alliance/me/performance` | API | GET | `app/api/alliance/me/performance/route.ts` | L1 |
 | `/api/alliance/me/profile` | API | GET, PATCH | `app/api/alliance/me/profile/route.ts` | L1 |
