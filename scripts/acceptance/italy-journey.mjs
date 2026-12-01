@@ -70,7 +70,7 @@ export async function startSyntheticShippo() {
   };
 }
 
-export async function exerciseItalyJourney({ browser, origin, admin, credentials, accountIds, evidence, users, shippo }) {
+export async function exerciseItalyJourney({ browser, origin, admin, credentials, accountIds, evidence, users, shippo, appMode }) {
   const contexts = [];
   const signIn = async login => {
     const context = await browser.newContext();
@@ -131,7 +131,7 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     step("execution-review-and-quote");
     const facts = { document_type: "Power of Attorney", destination_country: "Italy", origin_state: "Florida", document_count: 1, signer_count: 1 };
     const reviewBody = {
-      execution_truth: { notarization_requirement: "required", authentication_requirement: "required", execution_method: "in_person",
+      execution_truth: { notarization_requirement: "required", authentication_requirement: "apostille", execution_method: "in_person",
         notarial_act: "acknowledgment", signer_location: "Sarasota, Florida", execution_location: "Sarasota, Florida", notary_jurisdiction: "FL" },
       review: { ...facts, witness_count: 0, document_reviewed: true, signer_reviewed: true, witness_reviewed: true, eligibility_reviewed: true,
         reason: "Synthetic Italy-bound power of attorney document and signer review" },
@@ -140,7 +140,9 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     assert.equal((await post(client, reviewPath, reviewBody)).status(), 403, "client cannot confirm execution review");
     await json(await post(coordinator, reviewPath, reviewBody), "execution review");
     const { execution_truth } = await matter("execution_truth");
-    const quoted = await post(coordinator, `/api/deals/${matterId}/quote`, { ...facts, execution_truth });
+    // Operator-confirmed route facts: a privately executed POA, received by the Rome comune.
+    const quoted = await post(coordinator, `/api/deals/${matterId}/quote`, { ...facts, execution_truth, issuing_authority: "private",
+      receiving_authority: "Comune di Roma", receiving_authority_uncertain: false });
     const quoteBody = await quoted.json().catch(() => ({}));
     run.quote = { status: quoted.status(), code: quoteBody.code ?? quoteBody.error ?? null, review: quoteBody.route_intelligence?.review_reasons ?? quoteBody.review_reasons ?? null };
     assert.ok(quoted.ok(), `governed quote → ${quoted.status()} ${String(quoteBody.code ?? quoteBody.error ?? "")}`);
@@ -155,20 +157,37 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
       multipart: { file: { name: "procura.pdf", mimeType: "application/pdf", buffer: source }, label: "Synthetic power of attorney" } }), "client upload");
     const intake = (await admin.from("document_versions").select("id").eq("matter_id", matterId).eq("stage", "intake_upload")
       .contains("metadata", { document_id: uploaded.document_id }).single()).data;
-    const payable = await matter("amount_due,final_total,wise_reference,deal_id,payment_link,currency");
-    const due = Number(payable.amount_due);
-    const wiseReference = payable.wise_reference ?? payable.deal_id;
-    run.settlementBasis = { amount_due: due, final_total: Number(payable.final_total), has_payment_link: Boolean(payable.payment_link) };
-    const handoff = randomUUID();
-    assert.equal((await admin.from("matter_evidence_ledger").insert({ id: handoff, matter_id: matterId, event_type: "WISE_PAYMENT_HANDOFF_OPENED", domain: "payment",
-      actor_type: "client", actor_id: createdClient.data.user.id, source: "portal-wise-payment-ritual",
-      metadata: { amountDue: due, currency: payable.currency ?? "USD", wiseReference, paymentUrlFingerprint: sha256(payable.payment_link ?? "") } })).error, null);
-    const begun = await admin.rpc("begin_wise_payment_attempt", { p_deal_id: matterId, p_handoff_id: handoff, p_actor_id: createdClient.data.user.id });
-    assert.equal(begun.error, null, `begin payment attempt: ${begun.error?.message}`);
-    const settlement = await admin.rpc("confirm_wise_payment_from_provider_notification", { p_deal_id: matterId, p_payment_reference: wiseReference,
-      p_provider_resource_id: randomUUID(), p_gross_amount: due, p_net_amount: due, p_fee_amount: 0, p_currency: payable.currency ?? "USD",
-      p_settled_at: new Date().toISOString(), p_evidence_locator: "acceptance:synthetic-italy-settlement", p_actor: "isolated-acceptance" });
-    assert.equal(settlement.error, null, settlement.error?.message);
+    // Client quote acceptance and Wise instructions exist only in the isolated development
+    // configuration; a production build keeps checkout closed (a release control, not bypassed).
+    const surface = "client_quote_acceptance";
+    const offerPath = `/api/portal/me/policy-acceptance?surface=${surface}&deal_id=${matterId}`;
+    if (appMode === "production") {
+      assert.equal((await get(client, offerPath)).status(), 404, "production build keeps checkout closed");
+      run.result = "REQUIRES_DEVELOPMENT_COMMERCIAL_SEGMENT";
+      run.productionCheckoutGate = "closed_as_required";
+      return;
+    }
+    const termsOwner = await signIn(credentials.get("founder"));
+    const draft = await json(await post(termsOwner, "/api/dashboard/policies", { action: "create_draft", policy_type: "TERMS_OF_SERVICE",
+      version: `synthetic-italy-${matterId.slice(0, 8)}`, content: "Synthetic terms for disposable Italy acceptance.",
+      effective_at: new Date(Date.now() - 60_000).toISOString(), required_surfaces: [surface] }), "create terms");
+    await json(await post(termsOwner, "/api/dashboard/policies", { action: "activate", id: draft.id }), "activate terms");
+    const quoteState = await matter("quote_approved_at");
+    const offer = (await json(await get(client, offerPath), "client quote offer")).data;
+    await json(await post(client, "/api/portal/me/policy-acceptance", { surface, deal_id: matterId, offer }), "client accepts quote");
+    const pay = data => post(client, `/api/deals/${matterId}/pay`, data);
+    const retainer = await json(await pay({ paymentType: "retainer", quoteVersion: quoteState.quote_approved_at }), "retainer instruction");
+    const observation = "/api/portal/me/payment-observation";
+    await json(await client.request.patch(origin + observation, { data: { deal_id: matterId } }), "Wise handoff");
+    await json(await post(client, observation, { deal_id: matterId }), "client submission");
+    const retainerEvidence = {
+      p_deal_id: matterId, p_payment_reference: retainer.reference, p_provider_resource_id: randomUUID(),
+      p_gross_amount: Number(retainer.amount), p_net_amount: Number(retainer.amount), p_fee_amount: 0, p_currency: offer.currency,
+      p_settled_at: new Date().toISOString(), p_evidence_locator: "acceptance:synthetic-italy-retainer", p_actor: "isolated-acceptance",
+    };
+    const settledRetainer = await admin.rpc("confirm_wise_payment_from_provider_notification", retainerEvidence);
+    assert.equal(settledRetainer.error, null, settledRetainer.error?.message);
+    assert.equal((await matter("payment_confirmed")).payment_confirmed, true);
     await json(await post(founder, `/api/deals/${matterId}/schedule`, { scheduled_at: new Date(Date.now() + 86_400_000).toISOString() }), "schedule");
     await json(await post(founder, `/api/deals/${matterId}/execute`, {}), "start execution");
     assert.equal((await matter("status")).status, "in_execution");
@@ -216,7 +235,156 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     assert.equal(evaluated.packet?.packetStatus, "READY_TO_ASSEMBLE", `packet ready to assemble (got ${evaluated.packet?.packetStatus})`);
     pass("PACKET_READY");
 
-    run.result = "PASS_PARTIAL";
+    step("packet-qa-dispatch");
+    await json(await post(founder, packetPath, { action: "assemble", evidence_note: "Packet assembled from the approved executed version" }), "assemble packet");
+    const qaFlags = Object.fromEntries(["document_count_confirmed", "official_form_confirmed", "authority_confirmed", "fees_confirmed",
+      "payment_instrument_confirmed", "return_shipping_confirmed", "destination_confirmed", "paper_out_confirmed"].map(key => [key, true]));
+    assert.equal((await post(founder, packetPath, { action: "approve_dispatch", evidence_note: "Dispatch before QA must be refused" })).status(), 409, "no dispatch approval before QA");
+    await json(await post(founder, packetPath, { action: "qa", evidence_note: "Operator QA of the assembled packet", qa: qaFlags }), "packet QA");
+    const dispatchReady = await json(await post(founder, packetPath, { action: "approve_dispatch", evidence_note: "Dispatch approved after QA" }), "approve dispatch");
+    assert.equal(dispatchReady.packet?.packetStatus, "READY_FOR_DISPATCH");
+    pass("GOVERNED_AUTHENTICATION_PACKET");
+
+    step("authority-submission-and-return");
+    const packetBytes = await syntheticPdf("SYNTHETIC APOSTILLE SUBMISSION PACKET - NOT A LEGAL DOCUMENT");
+    const submitted = await upload("apostille_packet", executed, packetBytes, "apostille-packet.pdf", { submission_reference: "SIM-FL-DOS-SUBMISSION" });
+    await approve(submitted, packetBytes);
+    const apostilleBytes = await syntheticPdf("SYNTHETIC RETURNED APOSTILLE - NOT A LEGAL DOCUMENT");
+    const returned = await upload("apostilled", submitted, apostilleBytes, "apostille-returned.pdf");
+    await approve(returned, apostilleBytes);
+    const returnedRow = (await admin.from("document_versions").select("file_hash,parent_version_id,metadata").eq("id", returned).single()).data;
+    assert.equal(returnedRow.file_hash, sha256(apostilleBytes), "returned apostille stored byte-exact");
+    assert.equal(returnedRow.parent_version_id, submitted, "returned artifact bound to the submitted packet");
+    assert.equal(returnedRow.metadata?.authority_evidence?.destination, "Italy");
+    pass("AUTHORITY_RETURN_VERIFIED");
+
+    step("translation-of-returned-apostille");
+    const authority = await json(await post(founder, "/api/dashboard/receiving-authorities", { authority_name: "Synthetic Comune di Roma (acceptance fixture)", authority_type: "comune", country: "Italy", city: "Roma" }), "receiving authority");
+    const authorityId = authority.authority?.id;
+    const recorded = await json(await post(founder, `/api/dashboard/receiving-authorities/${authorityId}/requirements`, {
+      action: "record", requirement: "TRANSLATION", status: "REQUIRED", documentCategory: "power_of_attorney",
+      detail: "Synthetic acceptance statement: Italian translation of the apostilled document.", sourceUrl: "https://example.invalid/synthetic-official-guidance",
+      sourceType: "OFFICIAL_GUIDANCE", sourceTitle: "Synthetic acceptance source", reviewDueAt: new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10),
+    }), "translation requirement");
+    const rule = recorded.rules.find(r => r.requirement === "TRANSLATION" && !r.superseded_at);
+    const jobsPath = `/api/dashboard/matters/${matterId}/translations`;
+    const opened = await json(await post(founder, jobsPath, { source_version_id: returned, source_language: "en", target_language: "it", translation_type: "certified",
+      requirement_basis: "RECEIVING_AUTHORITY_REQUIREMENT", requirement_rule_id: rule.id }), "open translation of the returned apostille");
+    const jobPath = `/api/dashboard/translations/${opened.job_id}`;
+    await json(await post(coordinator, jobPath, { action: "assign", expected_status: "REQUESTED", translator_reference: "vendor:synthetic-translator" }), "assign translator");
+    const wrongLineage = await upload("translation", executed, await syntheticPdf("TRADUZIONE ERRATA - NON E UN DOCUMENTO LEGALE"), "traduzione-errata.pdf");
+    assert.equal((await post(coordinator, jobPath, { action: "submit", expected_status: "ASSIGNED", translated_version_id: wrongLineage })).status(), 409, "a translation of another version is refused");
+    const translationBytes = await syntheticPdf("TRADUZIONE SINTETICA DELL'APOSTILLE - NON E UN DOCUMENTO LEGALE");
+    const translation = await upload("translation", returned, translationBytes, "traduzione-apostille.pdf");
+    await json(await post(coordinator, jobPath, { action: "submit", expected_status: "ASSIGNED", translated_version_id: translation }), "submit translation");
+    assert.equal((await post(coordinator, jobPath, { action: "qc_pass", expected_status: "ASSIGNED", reason: "Stale view" })).status(), 409, "stale QC view refused");
+    assert.equal((await post(coordinator, jobPath, { action: "qc_pass", expected_status: "SUBMITTED", reason: "Self approval attempt" })).status(), 403, "submitter cannot approve its own translation");
+    await json(await post(founder, jobPath, { action: "qc_pass", expected_status: "SUBMITTED", reason: "Independent QC against the returned apostille" }), "independent QC");
+    const readiness = await json(await get(founder, jobsPath), "translation readiness");
+    assert.equal(readiness.readiness.ready, true);
+    assert.equal(readiness.jobs[0].source_sha256, sha256(apostilleBytes), "translation source is the returned apostille");
+    assert.equal(readiness.jobs[0].translated_sha256, sha256(translationBytes));
+    await approve(translation, translationBytes);
+    pass("RETURNED_APOSTILLE_TRANSLATION_QC");
+
+    step("identifier-lock");
+    const fiscal = syntheticCodiceFiscale("SNTPRN85T10A562");
+    await json(await post(coordinator, `/api/dashboard/matters/${matterId}/identifier-lock`, { identifier_type: "codice_fiscale", source_value: fiscal, final_value: fiscal,
+      evidence_reference: "acceptance:tax-card", reason: "Compared the tax card with the final packet" }), "identifier lock");
+    pass("IDENTIFIER_LOCK");
+
+    step("final-packet-and-release");
+    const finalBytes = await syntheticPdf("SYNTHETIC FINAL PACKET (APOSTILLED) - NOT A LEGAL DOCUMENT");
+    const finalApostille = await upload("final_packet", returned, finalBytes, "final-apostille.pdf");
+    const finalTranslationBytes = await syntheticPdf("SYNTHETIC FINAL PACKET (TRANSLATION) - NOT A LEGAL DOCUMENT");
+    const finalTranslation = await upload("final_packet", translation, finalTranslationBytes, "final-translation.pdf");
+    await approve(finalApostille, finalBytes);
+    await approve(finalTranslation, finalTranslationBytes);
+    step("final-financial-clearance");
+    const balanceInstruction = await json(await pay({ paymentType: "final_balance" }), "final balance instruction");
+    const finalEvidence = { matterId, paymentReference: balanceInstruction.reference, providerResourceId: randomUUID(), currency: balanceInstruction.currency,
+      grossAmount: balanceInstruction.amount, netAmount: balanceInstruction.amount, feeAmount: 0, evidenceLocator: "acceptance:synthetic-italy-final-balance",
+      settledAt: new Date().toISOString() };
+    assert.equal((await post(coordinator, "/api/admin/wise/reconciliation-exceptions", finalEvidence)).status(), 403, "operator cannot settle");
+    await json(await post(founder, "/api/admin/wise/reconciliation-exceptions", finalEvidence), "final balance settlement");
+    const cleared = await matter("balance_payment_status,final_total,amount_paid,balance_amount_received");
+    assert.equal(cleared.balance_payment_status, "paid");
+    assert.equal(Math.round((Number(cleared.amount_paid) + Number(cleared.balance_amount_received)) * 100), Math.round(Number(cleared.final_total) * 100), "zero balance");
+    pass("FINAL_FINANCIAL_CLEARANCE");
+
+    const closurePath = `/api/dashboard/matters/${matterId}/closure`;
+    const early = await post(founder, closurePath, { basis: "PHYSICAL_DELIVERY", reason: "Premature closure attempt before release" });
+    assert.equal(early.status(), 409, "closure before release and delivery is refused");
+    run.prematureClosureBlockers = (await early.json()).blockers;
+    assert.equal((await post(client, `/api/deals/${matterId}/release`, {})).status(), 403, "client cannot release");
+    await json(await post(founder, `/api/deals/${matterId}/release`, {}), "governed release");
+    await post(founder, `/api/deals/${matterId}/release`, {});
+    const releases = (await admin.from("custody_ledger").select("id").eq("deal_id", matterId).eq("event", "DOC_RELEASE_CONFIRMED")).data;
+    assert.equal(releases.length, 1, "released exactly once");
+    pass("GOVERNED_RELEASE");
+
+    step("courier");
+    const legsPath = `/api/deals/${matterId}/shipment-legs`;
+    assert.equal((await post(client, legsPath, { leg_type: "final_international", evidence_note: "Client attempt" })).status() >= 400, true, "client cannot create shipments");
+    const legCreated = await json(await post(founder, legsPath, { leg_type: "final_international", evidence_note: "Final delivery of the released packet to Italy", release_action_confirmed: true }), "create final leg");
+    const legId = legCreated.leg?.id;
+    assert.equal((await post(founder, legsPath, { leg_type: "final_international", evidence_note: "Duplicate final leg attempt", release_action_confirmed: true })).status(), 409, "one active final leg");
+    const quote = await json(await post(founder, `${legsPath}/${legId}/rates`, { action: "quote" }), "courier rates");
+    const rate = quote.rates?.[0];
+    await json(await post(founder, `${legsPath}/${legId}/rates`, { action: "select", provider_shipment_ref: quote.provider_shipment_ref, selected_rate_id: rate?.provider_rate_id ?? rate?.id ?? rate?.object_id }), "select rate");
+    const label = await json(await post(founder, `${legsPath}/${legId}/label`, { action: "purchase", evidence_note: "Label purchase for the released packet", operator_authorized: true, release_action_confirmed: true }), "label claim");
+    assert.equal((await post(founder, `${legsPath}/${legId}/label`, { action: "purchase", evidence_note: "Duplicate label purchase", operator_authorized: true, release_action_confirmed: true })).status(), 409, "duplicate label refused");
+    assert.equal(shippo.state.transactions.length, 1, "exactly one provider label");
+    await json(await post(founder, `${legsPath}/${legId}/dispatch`, { evidence_note: "Carrier handoff recorded by the operator", release_action_confirmed: true }), "dispatch");
+    const tracking = shippo.state.transactions[0].tracking_number;
+    const event = (status, extra = {}) => JSON.stringify({ event: "track_updated", data: { tracking_number: tracking, carrier: "dhl_express",
+      transaction: shippo.state.transactions[0].object_id, metadata: `matter:${matterId};leg:${legId}`, tracking_status: { status, status_date: new Date().toISOString() }, ...extra } });
+    const deliver = body => anonymous.request.post(origin + "/api/courier/webhook", { headers: { "content-type": "application/json",
+      "X-Shippo-Signature-HMAC-SHA256-V2": createHmac("sha256", shippo.webhookSecret).update(body).digest("hex") }, data: body, maxRedirects: 0 });
+    const unsigned = await anonymous.request.post(origin + "/api/courier/webhook", { headers: { "content-type": "application/json", "X-Shippo-Signature-HMAC-SHA256-V2": "0".repeat(64) }, data: event("DELIVERED"), maxRedirects: 0 });
+    assert.equal(unsigned.status(), 401, "unsigned carrier event refused");
+    await json(await deliver(event("TRANSIT")), "transit event");
+    const delivered = event("DELIVERED");
+    await json(await deliver(delivered), "delivered event");
+    await json(await deliver(delivered), "duplicate delivered event");
+    const legRow = (await admin.from("matter_shipment_legs").select("custody_status,shipped_at,delivered_at").eq("id", legId).single()).data;
+    assert.equal(legRow.custody_status, "delivered");
+    pass("COURIER_LABEL_DISPATCH_DELIVERY");
+
+    step("client-confirmation");
+    const otherClient = await signIn(credentials.get("client"));
+    const docs = await json(await get(client, `/api/portal/me/documents?deal_id=${matterId}`), "client documents");
+    const docsText = JSON.stringify(docs);
+    assert.ok(docsText.includes(finalApostille) && docsText.includes(finalTranslation), "both released final documents visible");
+    for (const [id, bytes] of [[finalApostille, finalBytes], [finalTranslation, finalTranslationBytes]]) {
+      const download = await get(client, `/api/portal/me/documents?deal_id=${matterId}&version_id=${id}`);
+      assert.equal(download.status(), 200);
+      assert.equal(sha256(await download.body()), sha256(bytes), "delivered bytes equal the approved artifact");
+      assert.ok((await get(otherClient, `/api/portal/me/documents?deal_id=${matterId}&version_id=${id}`)).status() >= 400, "other client denied");
+    }
+    assert.ok(!docsText.includes(fiscal), "no identifier value in the portal");
+    const portalTracking = await json(await get(client, `/api/portal/me/tracking?deal_id=${matterId}`), "client tracking");
+    assert.equal(portalTracking.tracking?.tracking_number, tracking, "client sees its own tracking");
+    assert.equal(portalTracking.tracking?.delivery_status, "delivered", "client sees delivery confirmation");
+    const otherTracking = await get(otherClient, `/api/portal/me/tracking?deal_id=${matterId}`);
+    assert.ok(!JSON.stringify(await otherTracking.json().catch(() => ({}))).includes(tracking), "other client cannot see this tracking");
+    pass("CLIENT_PORTAL_CONFIRMATION");
+
+    step("governed-closure");
+    const readinessBefore = await json(await get(founder, closurePath), "closure readiness");
+    assert.deepEqual(readinessBefore.blockers, [], `closure ready (blockers ${readinessBefore.blockers})`);
+    assert.equal((await post(coordinator, closurePath, { basis: "PHYSICAL_DELIVERY", reason: "Coordinator closure attempt" })).status(), 403, "closure is founder authority");
+    const closed = await json(await post(founder, closurePath, { basis: "PHYSICAL_DELIVERY", reason: "All Italy obligations evidenced; delivered" }), "governed closure");
+    const replay = await json(await post(founder, closurePath, { basis: "PHYSICAL_DELIVERY", reason: "All Italy obligations evidenced; delivered" }), "closure replay");
+    assert.equal(replay.duplicate, true);
+    assert.equal(replay.custody_hash, closed.custody_hash);
+    assert.equal((await matter("status")).status, "completed");
+    const history = (await admin.from("custody_ledger").select("event").eq("deal_id", matterId)).data.map(r => r.event);
+    assert.equal(history.filter(e => e === "DOC_RELEASE_CONFIRMED").length, 1, "release history preserved");
+    assert.equal(history.filter(e => e === "MATTER_CLOSED").length, 1, "closed exactly once");
+    pass("GOVERNED_CLOSURE");
+
+    run.result = "PASS";
   } catch (error) {
     if (error?.code === "ERR_ASSERTION") run.failure = String(error.message).split("\n")[0].slice(0, 300);
     throw error;

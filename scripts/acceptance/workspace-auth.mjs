@@ -190,6 +190,14 @@ try {
     if (health?.ok) break;
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
+  if (appMode === "development") {
+    // next dev compiles each route on first request; warm the entry routes so the first browser
+    // login does not race compilation (the observed dev-only cold-start timeout).
+    stage = "development-warmup";
+    for (const path of ["/login", "/api/auth/login", "/dashboard", "/dashboard/founder", "/portal", "/api/portal/me"]) {
+      await fetch(appOrigin + path, { redirect: "manual", signal: AbortSignal.timeout(300_000) }).catch(() => null);
+    }
+  }
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, headless: true });
   stage = "intake-replay";
   const intake = await browser.newContext();
@@ -331,7 +339,7 @@ try {
   for (const [name, exercise] of [
     ["ron-journey", () => exerciseRonJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, provider: blueNotary })],
     ["italy-fulfillment", () => exerciseItalyFulfillment({ browser, origin: appOrigin, admin, credentials, evidence, users })],
-    ["italy-journey", () => exerciseItalyJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, shippo })],
+    ["italy-journey", () => exerciseItalyJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, shippo, appMode })],
   ]) {
     if (commercialOnly || !runs(name)) continue;
     stage = name;
