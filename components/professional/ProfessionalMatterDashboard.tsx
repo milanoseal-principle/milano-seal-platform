@@ -7,6 +7,7 @@ import {
   primaryButtonClass,
   secondaryButtonClass,
 } from "./ProfessionalFormPrimitives";
+import { ProfessionalMatterDocuments } from "./ProfessionalMatterDocuments";
 
 type MatterView = {
   id: string;
@@ -115,6 +116,9 @@ export function ProfessionalMatterDashboard() {
                   </div>
                 ))}
               </dl>
+              {matter.completed ? null : (
+                <ProfessionalMatterDocuments matterId={matter.id} matterReference={matter.matterReference} />
+              )}
             </li>
           ))}
         </ul>
