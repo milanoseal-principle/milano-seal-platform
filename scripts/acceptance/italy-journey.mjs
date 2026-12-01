@@ -116,10 +116,12 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
 
     const matter = async columns => (await admin.from("deals").select(columns).eq("id", matterId).single()).data;
     step("secure-intake");
-    const token = await anonymous.request.get(origin + "/api/intake/idempotency");
+    // A signed-in returning client opens the Matter (the public limiter keys signed-in users
+    // separately from the shared loopback address used by every acceptance stage).
+    const token = await client.request.get(origin + "/api/intake/idempotency");
     assert.ok(token.ok(), `intake token → ${token.status()}`);
     const intakeData = { name: "Synthetic Italy Principal", email: clientLogin.email, document_type: "Power of Attorney", country: "Italy" };
-    const intakeResponse = await anonymous.request.post(origin + "/api/intake", { data: intakeData, timeout: 90_000 });
+    const intakeResponse = await client.request.post(origin + "/api/intake", { data: intakeData, timeout: 90_000 });
     assert.ok(intakeResponse.ok(), `secure intake → ${intakeResponse.status()}`);
     const receipt = await intakeResponse.json();
     const persisted = (await admin.from("deals").select("id,deal_id,quote_approved_at,payment_confirmed,destination_country").eq("email", clientLogin.email).single()).data;

@@ -357,7 +357,21 @@ try {
     stage = "commercial-checkout";
     await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
   }
-  // Corridor stages use their own Matters, so one failing does not hide the other's result.
+  if (credentials.has("virtual-assistant") && credentials.has("va-management") && runs("va-task-lifecycle")) {
+    stage = "va-task-lifecycle";
+    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users, cronSecret });
+  }
+  if (credentials.has("alliance-partner") && runs("alliance-operations")) {
+    stage = "alliance-operations";
+    await exerciseAllianceOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
+  if (credentials.has("professional") && runs("professional-operations")) {
+    stage = "professional-operations";
+    await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
+  // Corridor stages use their own Matters, so one failing does not hide the other's result. They run
+  // after the professional stage: the public intake limiter is per client address and every stage
+  // submits from loopback, so the professional handoff intakes must not follow the corridor intakes.
   const corridorFailures = [];
   for (const [name, exercise] of [
     ["ron-journey", () => exerciseRonJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, provider: blueNotary })],
@@ -376,18 +390,6 @@ try {
   if (corridorFailures.length) {
     stage = corridorFailures.map(failure => failure.name).join("+");
     throw corridorFailures[0].error;
-  }
-  if (credentials.has("virtual-assistant") && credentials.has("va-management") && runs("va-task-lifecycle")) {
-    stage = "va-task-lifecycle";
-    await exerciseVaTaskLifecycle({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users, cronSecret });
-  }
-  if (credentials.has("alliance-partner") && runs("alliance-operations")) {
-    stage = "alliance-operations";
-    await exerciseAllianceOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
-  }
-  if (credentials.has("professional") && runs("professional-operations")) {
-    stage = "professional-operations";
-    await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
   }
   if (!commercialOnly && runs("revoked-account-denial")) {
     stage = "revoked-account-denial";
