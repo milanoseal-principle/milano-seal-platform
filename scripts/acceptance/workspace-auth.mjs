@@ -11,6 +11,7 @@ import { exerciseAllianceOperations } from "./alliance-operations.mjs";
 import { exerciseProfessionalOperations } from "./professional-operations.mjs";
 import { exerciseRonJourney, startSyntheticBlueNotary } from "./ron-journey.mjs";
 import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
+import { exerciseItalyJourney, startSyntheticShippo } from "./italy-journey.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -80,6 +81,8 @@ const diag = { role: null, httpStatus: null, path: null };
 // "development" (default) runs next dev; "production" builds and serves with
 // next start so acceptance is not limited to dev-server compilation behavior.
 const appMode = process.env.MILANO_ACCEPTANCE_APP_MODE ?? "development";
+// next dev compiles heavy workspace pages on first visit; production keeps the 90 s bound.
+const navTimeout = appMode === "development" ? 240_000 : 90_000;
 assert.ok(["development", "production"].includes(appMode), "MILANO_ACCEPTANCE_APP_MODE must be development or production");
 
 // Synthetic, per-run cron secret so acceptance can invoke the real reconcile job.
@@ -87,6 +90,7 @@ const cronSecret = randomUUID();
 // Loopback BlueNotary double with per-run synthetic credentials; the app never
 // reaches the real provider.
 const blueNotary = await startSyntheticBlueNotary();
+const shippo = await startSyntheticShippo();
 // Optional comma-separated operational stage filter for focused reruns; the
 // default runs every stage.
 const stageFilter = new Set((process.env.MILANO_ACCEPTANCE_STAGES ?? "").split(",").map(value => value.trim()).filter(Boolean));
@@ -104,6 +108,7 @@ function appEnvironment() {
     MS_LOCAL_APPROVED_CHECKOUT: "true",
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
     ...blueNotary.environment,
+    ...shippo.environment,
   };
 }
 
@@ -171,7 +176,13 @@ try {
   evidence.appMode = appMode;
   if (appMode === "production") {
     stage = "application-build";
-    buildApp();
+    // Iteration aid: reuse the previous production build when only acceptance scripts changed.
+    // Recorded in the evidence; a reused-build run is never certification evidence.
+    if (process.env.MILANO_ACCEPTANCE_REUSE_BUILD === "1" && existsSync(".next/BUILD_ID")) {
+      evidence.buildReused = true;
+    } else {
+      buildApp();
+    }
   }
   stage = "application-start";
   server = startApp();
@@ -180,6 +191,14 @@ try {
     const health = await fetch(appOrigin + "/api/health", { signal: AbortSignal.timeout(2000) }).catch(() => null);
     if (health?.ok) break;
     await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  if (appMode === "development") {
+    // next dev compiles each route on first request; warm the entry routes so the first browser
+    // login does not race compilation (the observed dev-only cold-start timeout).
+    stage = "development-warmup";
+    for (const path of ["/login", "/api/auth/login", "/dashboard", "/dashboard/founder", "/portal", "/api/portal/me"]) {
+      await fetch(appOrigin + path, { redirect: "manual", signal: AbortSignal.timeout(300_000) }).catch(() => null);
+    }
   }
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, headless: true });
   stage = "intake-replay";
@@ -222,6 +241,20 @@ try {
     users.push(created.data.user.id);
     if (commercialRoles.has(label) || operationalRoles.has(label)) credentials.set(label, { email, password });
     accountIds.set(label, created.data.user.id);
+    if (process.env.MILANO_ACCEPTANCE_API_LOGIN_ONLY === "1") {
+      // Journey-focused runs: real sign-in through the auth endpoint, no dashboard rendering.
+      // Recorded in the evidence; never workspace certification.
+      evidence.apiLoginOnly = true;
+      const apiContext = await browser.newContext();
+      try {
+        const signedIn = await apiContext.request.post(appOrigin + "/api/auth/login", { headers: { origin: appOrigin }, data: { email, password }, maxRedirects: 0 });
+        assert.equal(signedIn.status(), 200, "API sign-in");
+        result.result = "PASS_API_LOGIN_ONLY";
+      } finally {
+        await apiContext.close();
+      }
+      continue;
+    }
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
@@ -237,13 +270,13 @@ try {
       let login;
       if (commercialOnly) {
         login = await context.request.post(appOrigin + "/api/auth/login", { data: { email, password }, maxRedirects: 0 });
-        await page.goto(appOrigin + home, { waitUntil: "domcontentloaded", timeout: 90000 });
+        await page.goto(appOrigin + home, { waitUntil: "domcontentloaded", timeout: navTimeout });
       } else {
-        await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: 90000 });
+        await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: navTimeout });
         await page.getByLabel("Email Address", { exact: true }).fill(email);
         await page.getByLabel("Password", { exact: true }).fill(password);
         [login] = await Promise.all([
-          page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: 90000 }),
+          page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: navTimeout }),
           page.getByRole("button", { name: "Continue Securely" }).click(),
         ]);
       }
@@ -251,10 +284,11 @@ try {
       assert.equal((await login.json()).role, role);
       result.passedAssertions++;
       stage = "login-redirect";
-      await page.waitForURL(url => url.pathname === home, { timeout: 90000 });
+      await page.waitForURL(url => url.pathname === home, { timeout: navTimeout });
       result.passedAssertions++;
       stage = "workspace-load";
-      const response = await page.goto(appOrigin + target, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const response = await page.goto(appOrigin + target, { waitUntil: "domcontentloaded", timeout: navTimeout });
+      diag.httpStatus = response?.status() ?? null;
       assert.equal(response?.status(), 200);
       assert.equal(new URL(page.url()).pathname, target);
       if (label === "founder") {
@@ -262,7 +296,7 @@ try {
       }
       result.passedAssertions++;
       stage = "workspace-refresh";
-      const refreshed = await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+      const refreshed = await page.reload({ waitUntil: "domcontentloaded", timeout: navTimeout });
       assert.equal(refreshed?.status(), 200);
       assert.equal(new URL(page.url()).pathname, target);
       if (label === "founder") {
@@ -270,7 +304,7 @@ try {
       }
       result.passedAssertions++;
       stage = "cross-role-denial";
-      const rejected = await context.request.get(appOrigin + denied, { maxRedirects: 0, timeout: 90000 });
+      const rejected = await context.request.get(appOrigin + denied, { maxRedirects: 0, timeout: navTimeout });
       assert.equal(rejected.status(), 307);
       assert.equal(new URL(rejected.headers().location, appOrigin).pathname, home);
       result.passedAssertions++;
@@ -317,23 +351,11 @@ try {
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   accountIds.set("release-founder", releaseUser.data.user.id);
-  // Corridor stages use their own Matters, so one failing does not hide the other's result.
-  const corridorFailures = [];
-  for (const [name, exercise] of [
-    ["ron-journey", () => exerciseRonJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, provider: blueNotary })],
-    ["italy-fulfillment", () => exerciseItalyFulfillment({ browser, origin: appOrigin, admin, credentials, evidence, users })],
-  ]) {
-    if (commercialOnly || !runs(name)) continue;
-    stage = name;
-    try {
-      await exercise();
-    } catch (error) {
-      corridorFailures.push({ name, error });
-    }
-  }
-  if (corridorFailures.length) {
-    stage = corridorFailures.map(failure => failure.name).join("+");
-    throw corridorFailures[0].error;
+  // The development commercial stage asserts global founder-portfolio totals for its own Matter,
+  // so it runs before corridor stages add their own accepted obligations and collections.
+  if (appMode !== "production" && runs("commercial-checkout")) {
+    stage = "commercial-checkout";
+    await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
   }
   if (credentials.has("virtual-assistant") && credentials.has("va-management") && runs("va-task-lifecycle")) {
     stage = "va-task-lifecycle";
@@ -346,6 +368,28 @@ try {
   if (credentials.has("professional") && runs("professional-operations")) {
     stage = "professional-operations";
     await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
+  }
+  // Corridor stages use their own Matters, so one failing does not hide the other's result. They run
+  // after the professional stage: the public intake limiter is per client address and every stage
+  // submits from loopback, so the professional handoff intakes must not follow the corridor intakes.
+  const corridorFailures = [];
+  for (const [name, exercise] of [
+    ["ron-journey", () => exerciseRonJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, provider: blueNotary })],
+    ["italy-fulfillment", () => exerciseItalyFulfillment({ browser, origin: appOrigin, admin, credentials, evidence, users })],
+    ["italy-journey", () => exerciseItalyJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, shippo, appMode })],
+  ]) {
+    // A commerce-only run executes a corridor stage only when the stage filter names it explicitly.
+    if (!runs(name) || (commercialOnly && stageFilter.size === 0)) continue;
+    stage = name;
+    try {
+      await exercise();
+    } catch (error) {
+      corridorFailures.push({ name, error });
+    }
+  }
+  if (corridorFailures.length) {
+    stage = corridorFailures.map(failure => failure.name).join("+");
+    throw corridorFailures[0].error;
   }
   if (!commercialOnly && runs("revoked-account-denial")) {
     stage = "revoked-account-denial";
@@ -369,9 +413,6 @@ try {
     } finally {
       await gateContext.close();
     }
-  } else {
-    stage = "commercial-checkout";
-    await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
   }
   evidence.result = "PASS";
 } catch (error) {
@@ -413,6 +454,7 @@ try {
     await once(server, "exit");
   }
   await blueNotary.close();
+  await shippo.close();
   evidence.completedAt = new Date().toISOString();
   if (evidence.cleanupFailed) {
     evidence.result = "FAIL";

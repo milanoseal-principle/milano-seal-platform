@@ -146,6 +146,10 @@ test("6. execution incomplete where required → NOT_READY; RON evidence require
   assert.ok(noSession.blockers.some((b) => /RON execution evidence/.test(b)));
   assert.equal(executionCompleted("execution_qa", null), true);
   assert.equal(executionCompleted("cancelled", null), false);
+  // Canonical in-person execution: still in_execution, proven by an approved executed version.
+  assert.equal(executionCompleted("in_execution", null), false);
+  assert.equal(executionCompleted("in_execution", null, true), true);
+  assert.equal(executionCompleted("cancelled", null, true), false, "an exception state never counts");
   // Wet-ink execution: paper-out N/A by governed rule; execution from Matter state.
   assert.equal(status({ ronSessionStatus: null, executionTruth: truth({}, { execution_method: "in_person", paper_out: undefined }) }), "READY_TO_ASSEMBLE");
 });

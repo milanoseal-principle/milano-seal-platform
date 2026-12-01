@@ -90,6 +90,36 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const ready = await json(await post(founderAdmin, `/api/admin/operators/${profileId}/eligibility`), "eligibility after qualification");
     assert.deepEqual([ready.eligible, ready.blockers], [true, []], "eligible only after governed verification");
 
+    evidence.allianceStage = "coverage-enforcement";
+    const assign = () => post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId });
+    const { data: coverageMatter } = await admin.from("deals").select("execution_truth").eq("id", matterId).single();
+    const truth = coverageMatter.execution_truth ?? {};
+    if (!/,\s*(FL|Florida)$|^(FL|Florida)$/i.test(String(truth.execution_location ?? truth.notary_jurisdiction ?? truth.signer_location ?? ""))) {
+      const uncovered = await assign();
+      assert.equal(uncovered.status(), 403);
+      assert.ok((await uncovered.json()).blockers.includes("EXECUTION_JURISDICTION_UNRESOLVED"), "unresolved execution jurisdiction refuses assignment");
+      const facts = { document_type: "affidavit", destination_country: "United States", origin_state: "Florida", document_count: 1, signer_count: 1 };
+      await json(await post(operator, `/api/dashboard/matters/${matterId}/execution-review`, {
+        execution_truth: { notarization_requirement: "required", authentication_requirement: "not_required", execution_method: "mobile",
+          notarial_act: "acknowledgment", signer_location: "Tampa, Florida", execution_location: "Tampa, Florida" },
+        review: { ...facts, witness_count: 0, document_reviewed: true, signer_reviewed: true, witness_reviewed: true, eligibility_reviewed: true,
+          reason: "Synthetic mobile execution review for Alliance coverage" },
+      }), "execution review for coverage");
+    }
+    const noCommission = await assign();
+    assert.equal(noCommission.status(), 403);
+    assert.deepEqual((await noCommission.json()).blockers, ["COMMISSION_EXPIRATION_UNVERIFIED"], "unverified commission refuses notarial assignment");
+    assert.equal((await patchProfile(operator, { notary_commission_expires: "2030-01-01T00:00:00Z" })).status(), 403, "coordinator cannot record commission data");
+    assert.equal((await patchProfile(founderAdmin, { secondary_states: ["Atlantis"] })).status(), 422, "unknown territory refused");
+    assert.equal((await patchProfile(founderAdmin, { notary_commission_expires: "2020-01-01T00:00:00Z" })).status(), 200);
+    const expired = await assign();
+    assert.equal(expired.status(), 403);
+    assert.deepEqual((await expired.json()).blockers, ["COMMISSION_EXPIRED"], "expired commission refuses assignment");
+    assert.equal((await patchProfile(founderAdmin, { notary_commission_expires: "2030-01-01T00:00:00Z", secondary_states: ["GA"] })).status(), 200);
+    const { count: stillNone } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("operator_id", profileId);
+    assert.equal(stillNone, 0, "no assignment written by refused attempts");
+    evidence.allianceCoverage = "ENFORCED";
+
     evidence.allianceStage = "partner-assignment-lifecycle";
     const assigned = await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId }), "assign eligible partner");
     const assignmentId = assigned.dispatch.assignment_id;
@@ -128,6 +158,25 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal((await report(partner, { kind: "evidence", note: "Foreign file", evidence_file_id: foreignProof.id })).status(), 400, "evidence must belong to this Matter");
     assert.equal((await report(partner, { kind: "evidence", note: "Executed journal page", evidence_file_id: proof.id })).status(), 201);
     assert.equal((await report(partner, { kind: "correction_response", note: "nothing open" })).status(), 409);
+    evidence.allianceStage = "partner-escalation-and-profile";
+    assert.equal((await report(other, { kind: "escalation", note: "not mine" })).status(), 404, "other partner cannot escalate");
+    assert.equal((await report(partner, { kind: "escalation", note: "Signer unavailable at the scheduled time; need reassignment guidance" })).status(), 201, "partner escalation recorded");
+    const { data: escalationEvents } = await admin.from("operator_assignment_events").select("event_type,actor_type").eq("assignment_id", assignmentId).eq("event_type", "ESCALATION");
+    assert.deepEqual(escalationEvents.map(e => e.actor_type), ["partner"]);
+    const { data: escalationNotice } = await admin.from("notifications").select("status,subject").like("type", "alliance_assignment_escalation_%").eq("deal_id", matterId);
+    assert.equal(escalationNotice?.length, 1, "assigning operator notified once");
+    assert.match(escalationNotice[0].subject, /escalation raised/);
+    const ownProfile = await json(await partner.get(origin + "/api/alliance/me/profile", { maxRedirects: 0 }), "own profile");
+    assert.equal(ownProfile.profile.id, profileId);
+    assert.doesNotMatch(JSON.stringify(ownProfile), /background_verified|compliance|notes/i, "no verification internals");
+    const selfPatch = data => partner.patch(origin + "/api/alliance/me/profile", { headers: { origin }, data, maxRedirects: 0 });
+    assert.equal((await selfPatch({ state: "TX" })).status(), 422, "partner cannot change territory");
+    assert.equal((await selfPatch({ notary_commission_expires: "2099-01-01" })).status(), 422, "partner cannot change commission");
+    assert.equal((await json(await selfPatch({ phone: "+1 555 0177", city: "St. Petersburg" }), "partner contact update")).changed, 2);
+    const { data: changeLog } = await admin.from("operator_profile_changes").select("field").eq("operator_id", profileId);
+    assert.equal(changeLog.length, 2, "contact changes logged");
+    assert.equal((await json(await partner.get(origin + "/api/alliance/me/profile", { maxRedirects: 0 }), "profile after reload")).profile.city, "St. Petersburg", "persists after reload");
+    evidence.allianceStage = "partner-assignment-lifecycle";
     await json(await action(partner, { action: "complete" }), "start work");
     const { data: working } = await admin.from("operator_assignments").select("assignment_status").eq("id", assignmentId).single();
     assert.equal(working.assignment_status, "in_progress");
@@ -140,7 +189,7 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal((await reviewAssignment(founderAdmin, { action: "acknowledge", note: "Evidence accepted" })).status(), 201);
     const history = await json(await partner.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 }), "partner history");
     assert.deepEqual(history.events.map(e => `${e.actor_type}:${e.event_type}`), [
-      "partner:PROGRESS", "partner:EVIDENCE", "operator:CORRECTION_REQUESTED", "partner:CORRECTION_RESPONSE", "operator:REVIEWED",
+      "partner:PROGRESS", "partner:EVIDENCE", "partner:ESCALATION", "operator:CORRECTION_REQUESTED", "partner:CORRECTION_RESPONSE", "operator:REVIEWED",
     ], "reporting history persists and reloads");
     assert.equal(history.assignment.correction_open, false);
     assert.equal((await other.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 })).status(), 404, "other partner cannot read history");
@@ -159,11 +208,11 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const { data: allianceNotes } = await admin.from("notifications").select("recipient_email,status,delivery_status,metadata")
       .eq("template_id", "alliance_assignment_v1").contains("metadata", { assignment_id: assignmentId });
     assert.deepEqual(allianceNotes.map(n => `${n.metadata.event}->${n.recipient_email === partnerEmail ? "partner" : n.recipient_email === assignerEmail ? "assigner" : "other"}`).sort(), [
-      "CORRECTION_REQUESTED->partner", "CORRECTION_RESPONSE->assigner", "EVIDENCE->assigner", "PROGRESS->assigner", "REVIEWED->partner",
+      "CORRECTION_REQUESTED->partner", "CORRECTION_RESPONSE->assigner", "ESCALATION->assigner", "EVIDENCE->assigner", "PROGRESS->assigner", "REVIEWED->partner",
     ].sort());
     assert.ok(allianceNotes.every(n => n.status === "pending" && n.delivery_status === "pending"), "queued, not delivered");
     const { data: activity } = await admin.from("activity_logs").select("action,deal_id").eq("deal_id", matterId).like("action", "alliance_assignment_%");
-    assert.equal(activity.length, 5, "every report and review correlates to the canonical Matter UUID");
+    assert.equal(activity.length, 6, "every report, escalation and review correlates to the canonical Matter UUID");
     const refreshed = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "partner jobs after completion");
     assert.ok(JSON.stringify(refreshed).includes(assignmentId), "completed assignment stays visible to its partner");
 

@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { canOperatorReceiveAssignment } from "@/lib/alliance/operatorEligibilityGate";
 import { isRoutingEligible, type OperatorAvailabilityState } from "@/lib/alliance/operatorAvailability";
 import { requireDispatchOperator } from "@/lib/dispatch/serverAuth";
+import { evaluateAssignmentCoverage } from "@/lib/alliance/assignmentCoverage";
 
 export const runtime = "nodejs";
 
@@ -41,6 +42,23 @@ export async function POST(request: NextRequest) {
         blockers: eligibility.blockers,
         toolbelt_score: eligibility.toolbelt_score,
       },
+      { status: 403 },
+    );
+  }
+
+  // Coverage and credential currency: the operator's licensed territory must include the Matter's
+  // execution state, and notarial work needs an unexpired commission. Unresolved facts refuse.
+  const [{ data: profile, error: profileError }, { data: matter, error: matterError }] = await Promise.all([
+    admin.from("operator_profiles").select("state,secondary_states,notary_commission_expires").eq("id", operatorId).maybeSingle(),
+    admin.from("deals").select("execution_truth,origin_state").eq("id", dispatch.matter_id).maybeSingle(),
+  ]);
+  if (profileError || matterError || !profile || !matter) {
+    return NextResponse.json({ error: "COVERAGE_REVIEW_UNAVAILABLE" }, { status: 503 });
+  }
+  const coverage = evaluateAssignmentCoverage(profile, matter as { execution_truth: Record<string, unknown> | null; origin_state: string | null });
+  if (!coverage.eligible) {
+    return NextResponse.json(
+      { error: "OPERATOR_COVERAGE_REQUIRED", blockers: coverage.blockers, execution_state: coverage.executionState },
       { status: 403 },
     );
   }

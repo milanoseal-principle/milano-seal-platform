@@ -9,6 +9,7 @@ import { projectShippingMatter } from "@/lib/shippo/address";
 import { evaluatePaymentGate } from "@/lib/safety/payment-integrity";
 import { minorUnits } from "@/lib/financial/projection";
 import { isOperatorOrFounder } from "@/lib/security/access-control";
+import { resolveServerRole } from "@/lib/auth/server-role";
 import { loadAuthorityPacket } from "./authorityPacketServer";
 import { getMatterShipmentLegs, type LogisticsMatterFacts, type ShipmentLegRow } from "./authorityLogistics";
 import type { AuthorityPacketProjection } from "./authorityPacket";
@@ -21,7 +22,8 @@ export async function authorizeLogisticsOperator() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 }) } as const;
-  const role = user.app_metadata?.role as string | undefined;
+  // Authoritative role: disabled and banned accounts resolve to no operator role.
+  const role = await resolveServerRole(user);
   if (!isOperatorOrFounder(role)) return { error: NextResponse.json({ error: "FORBIDDEN" }, { status: 403 }) } as const;
   return { user, role: role ?? "" } as const;
 }
