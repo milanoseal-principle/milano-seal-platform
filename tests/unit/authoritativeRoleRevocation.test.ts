@@ -76,7 +76,7 @@ test('every /api/admin handler authorizes in-route (the proxy alone does not den
   };
   walk(join('app', 'api', 'admin'));
   // Shared guards that resolve the role authoritatively (resolveServerRole underneath).
-  const guard = /requireOperatorApiAccess\(|resolveServerRole\(|certificationActor\(|requireDashboardAccess\(|requireBindingAdmin\(|requireSeoControlApiAccess\(|authorize\(/;
+  const guard = /requireOperatorApiAccess\(|resolveServerRole\(|certificationActor\(|requireDashboardAccess\(|requireBindingAdmin\(|requireSeoControlApiAccess\(|requireAccountGovernor\(|authorize\(/;
   // Permanently disabled or retired endpoints that authorize nothing and never mutate.
   const inert = new Set([
     join('app', 'api', 'admin', 'matters', '[id]', 'confirm-payment', 'route.ts'),

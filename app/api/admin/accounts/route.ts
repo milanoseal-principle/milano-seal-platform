@@ -15,18 +15,20 @@ export async function GET(request: NextRequest) {
   const { data, error } = await createAdminClient().auth.admin.listUsers({ page, perPage: 100 });
   if (error) return NextResponse.json({ error: "ACCOUNTS_UNAVAILABLE" }, { status: 503 });
   const accounts = (data?.users ?? [])
-    .filter((user) => !q || (user.email ?? "").toLowerCase().includes(q))
-    .map((user) => {
-      const bannedUntil = (user as { banned_until?: string | null }).banned_until ?? null;
+    .filter((account) => !q || (account.email ?? "").toLowerCase().includes(q))
+    .map((account) => {
+      // Display of the listed accounts' recorded role and status, not an authorization decision
+      // (the caller was authorized above through resolveServerRole).
+      const bannedUntil = (account as { banned_until?: string | null }).banned_until ?? null;
       return {
-        id: user.id,
-        email: user.email ?? null,
-        role: typeof user.app_metadata?.role === "string" ? user.app_metadata.role : null,
-        disabled: user.app_metadata?.disabled === true,
+        id: account.id,
+        email: account.email ?? null,
+        role: typeof account.app_metadata?.role === "string" ? account.app_metadata.role : null,
+        disabled: account.app_metadata?.disabled === true,
         banned: Boolean(bannedUntil && Date.parse(bannedUntil) > Date.now()),
-        last_sign_in_at: user.last_sign_in_at ?? null,
-        created_at: user.created_at,
-        self: user.id === access.userId,
+        last_sign_in_at: account.last_sign_in_at ?? null,
+        created_at: account.created_at,
+        self: account.id === access.userId,
       };
     });
   return NextResponse.json({ accounts, page, has_more: (data?.users?.length ?? 0) === 100 }, { headers: { "Cache-Control": "private, no-store" } });
