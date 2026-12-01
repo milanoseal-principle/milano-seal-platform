@@ -115,10 +115,15 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const expired = await assign();
     assert.equal(expired.status(), 403);
     assert.deepEqual((await expired.json()).blockers, ["COMMISSION_EXPIRED"], "expired commission refuses assignment");
+    const reassignExpired = await post(founderAdmin, "/api/dispatch/reassign", { dispatch_id: dispatchId, operator_id: profileId, reason: "Synthetic reassignment probe" });
+    assert.equal(reassignExpired.status(), 403, "reassignment cannot bypass coverage");
+    const reassignBody = await reassignExpired.json();
+    assert.deepEqual([reassignBody.error, reassignBody.enforced_by, reassignBody.blockers], ["OPERATOR_COVERAGE_REQUIRED", "database", ["COMMISSION_EXPIRED"]],
+      "reassignment refused at the database authority boundary");
     assert.equal((await patchProfile(founderAdmin, { notary_commission_expires: "2030-01-01T00:00:00Z", secondary_states: ["GA"] })).status(), 200);
     const { count: stillNone } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("operator_id", profileId);
     assert.equal(stillNone, 0, "no assignment written by refused attempts");
-    evidence.allianceCoverage = "ENFORCED";
+    evidence.allianceCoverage = "ENFORCED_ROUTE_AND_DATABASE";
 
     evidence.allianceStage = "partner-assignment-lifecycle";
     const assigned = await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId }), "assign eligible partner");

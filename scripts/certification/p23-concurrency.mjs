@@ -432,6 +432,45 @@ async function main(){
    assert.equal(r.results.slice(5).filter(x=>x.ok).length,0,'A\'s delivery evidence never satisfies B');return out(r);});
 
 
+  // Alliance assignment authority (migration 187): coverage, standing and commission are
+  // evaluated on locked rows inside assign_dispatch_request, so a concurrent suspension
+  // serializes with the assignment instead of racing a route-level read.
+  const allianceFixture=async()=>{const matter=randomUUID();
+   await db.query("insert into deals(id,deal_id,status,execution_truth) values($1,$2,'intake_received',$3)",[matter,'P23-AL-'+matter.slice(0,8),{notarization_requirement:'required',execution_location:'Tampa, Florida'}]);
+   const profile=(await db.query("insert into operator_profiles(full_name,email,state,onboarding_status,notary_commission_expires) values('P23 Partner',$1,'FL','approved',now()+interval '1 year') returning id",['p23-'+matter.slice(0,8)+'@example.invalid'])).rows[0].id;
+   const dispatch=(await db.query("insert into dispatch_requests(matter_id,requested_by_role,idempotency_key) values($1,'operator',$2) returning id",[matter,randomUUID()])).rows[0].id;
+   return {matter,profile,dispatch};};
+  const assignOn=(c,f)=>c.query("select (assign_dispatch_request($1,$2,'p23-founder')).status s",[f.dispatch,f.profile]);
+  const assignmentsOf=async profile=>Number((await db.query('select count(*) n from operator_assignments where operator_id=$1',[profile])).rows[0].n);
+  await scenario('ALLIANCE_ASSIGN_DUPLICATE_10',['ALLIANCE-COVERAGE'],'10 parallel assignments of one dispatch to one covered partner',async()=>{
+   const f=await allianceFixture();const r=await raceIn(10,c=>assignOn(c,f));
+   assert.equal(await assignmentsOf(f.profile),1,'exactly one assignment');return out(r);});
+  await scenario('ALLIANCE_SUSPENSION_BEFORE_ASSIGN',['ALLIANCE-COVERAGE'],'uncommitted suspension holds the profile; a concurrent assignment waits and is refused after commit',async()=>{
+   const f=await allianceFixture();const a=await connect(dbname),b=await connect(dbname);
+   try{
+    await a.query('begin');await a.query("update operator_profiles set onboarding_status='suspended' where id=$1",[f.profile]);
+    const bPid=(await b.query('select pg_backend_pid() pid')).rows[0].pid;
+    const pending=assignOn(b,f).then(()=>({ok:true}),e=>({ok:false,message:String(e.message)}));
+    let waited=false;for(let i=0;i<500&&!waited;i++){waited=(await coord.query("select count(*)::int n from pg_locks where pid=$1 and not granted",[bPid])).rows[0].n>0;if(!waited)await new Promise(r=>setTimeout(r,10));}
+    assert.ok(waited,'assignment must wait on the suspended profile row');
+    await a.query('commit');const result=await pending;
+    assert.equal(result.ok,false,'assignment after suspension must be refused');assert.match(result.message,/OPERATOR_COVERAGE_REQUIRED:PARTNER_NOT_IN_GOOD_STANDING/);
+    assert.equal(await assignmentsOf(f.profile),0);return {waited_on_row_lock:true,refusal:result.message.split('\n')[0].slice(0,80)};
+   }finally{await a.end().catch(()=>{});await b.end().catch(()=>{});}});
+  await scenario('ALLIANCE_COMMISSION_EXPIRY_AFTER_ASSIGN',['ALLIANCE-COVERAGE'],'uncommitted assignment holds the profile; a concurrent commission expiry waits for it',async()=>{
+   const f=await allianceFixture();const a=await connect(dbname),b=await connect(dbname);
+   try{
+    await a.query('begin');await assignOn(a,f);
+    const bPid=(await b.query('select pg_backend_pid() pid')).rows[0].pid;
+    const pending=b.query("update operator_profiles set notary_commission_expires=now()-interval '1 day' where id=$1",[f.profile]).then(()=>({ok:true}),e=>({ok:false,message:String(e.message)}));
+    let waited=false;for(let i=0;i<500&&!waited;i++){waited=(await coord.query("select count(*)::int n from pg_locks where pid=$1 and not granted",[bPid])).rows[0].n>0;if(!waited)await new Promise(r=>setTimeout(r,10));}
+    assert.ok(waited,'profile change must wait for the in-flight assignment');
+    await a.query('commit');assert.equal((await pending).ok,true);
+    assert.equal(await assignmentsOf(f.profile),1,'the assignment committed under the commission that was current');
+    const g={...f,dispatch:(await db.query("insert into dispatch_requests(matter_id,requested_by_role,idempotency_key) values($1,'operator',$2) returning id",[f.matter,randomUUID()])).rows[0].id};
+    await assert.rejects(assignOn(db,g),/COMMISSION_EXPIRED/,'later assignments see the expiry');return {serialized:true};
+   }finally{await a.end().catch(()=>{});await b.end().catch(()=>{});}});
+
   await db.query("select count(*) from p23_concurrency_marker where run_id=$1",[report.run_id]).then(x=>assert.equal(Number(x.rows[0].count),1));
   await coord.end();
   report.status=report.failures.length?'FAIL':'PASS';
