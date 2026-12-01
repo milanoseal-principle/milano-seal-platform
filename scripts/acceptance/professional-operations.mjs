@@ -252,6 +252,63 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
     const matterAfter = await admin.from("deals").select("status,quote_approved_at,payment_confirmed").eq("id", referred[0].id).single();
     assert.deepEqual(matterAfter.data, matterBefore.data);
 
+    // Revocation of the professional account through the canonical governed account route
+    // (govern_sign_in_account) and the Auth ban, replayed against the still-held session.
+    evidence.professionalStage = "revoked-professional-denial";
+    const professionalPageContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    contexts.push(professionalPageContext);
+    assert.equal((await professionalPageContext.request.post(origin + "/api/auth/login", { headers: { origin }, data: professionalLogin, maxRedirects: 0 })).status(), 200);
+    const professionalPage = await professionalPageContext.newPage();
+    const surfaces = async heldSession => {
+      const upload = await heldSession.post(origin + docsPath, { headers: { origin }, maxRedirects: 0,
+        multipart: { file: { name: "revoked.pdf", mimeType: "application/pdf", buffer: await pdf("SYNTHETIC REVOKED PROBE") }, label: "Revoked probe" } });
+      return {
+        matters: (await heldSession.get(origin + "/api/professional/matters", { maxRedirects: 0 })).status(),
+        documentHistory: (await heldSession.get(origin + docsPath, { maxRedirects: 0 })).status(),
+        documentUpload: upload.status(),
+        handoff: (await post(heldSession, "/api/professional/handoff", { destination_country: "Italy", document_type: "Power of Attorney" })).status(),
+        matterSubmission: (await post(heldSession, "/api/professional/matters", { client_name: "Revoked probe", destination_country: "Italy", document_type: "affidavit" })).status(),
+      };
+    };
+    for (const path of ["/api/professional/matters", docsPath]) {
+      assert.equal((await professional.get(origin + path, { maxRedirects: 0 })).status(), 200, `active professional reads ${path} before revocation`);
+    }
+    const versionsBaseline = (await admin.from("document_versions").select("id", { count: "exact", head: true }).eq("matter_id", referred[0].id)).count;
+    const mattersBefore = (await admin.from("deals").select("id", { count: "exact", head: true }).eq("professional_profile_id", profileId)).count;
+    const governed = async (disabled, reason) => {
+      const before = (await admin.auth.admin.getUserById(professionalUserId)).data.user.app_metadata;
+      const response = await post(founderAdmin, "/api/admin/accounts", { account: professionalUserId, expectedRole: String(before.role), expectedDisabled: before.disabled === true,
+        role: String(before.role), disabled, reason });
+      assert.equal(response.status(), 200, `governed ${disabled ? "disable" : "enable"} → ${response.status()}`);
+    };
+    const denied = async (label, heldSession) => {
+      const statuses = await surfaces(heldSession);
+      for (const [family, status] of Object.entries(statuses)) assert.ok([401, 403].includes(status), `${label} professional ${family} denied (got ${status})`);
+      await professionalPage.goto(origin + "/professional/matters", { waitUntil: "domcontentloaded", timeout: 90000 });
+      assert.ok(!new URL(professionalPage.url()).pathname.startsWith("/professional/matters")
+        || await professionalPage.getByRole("region", { name: /^Documents for / }).count() === 0, `${label} professional dashboard denied (${professionalPage.url()})`);
+      return statuses;
+    };
+    await governed(true, "Synthetic professional suspension for revocation acceptance");
+    const disabledStatuses = await denied("disabled", professional);
+    await governed(false, "Synthetic reinstatement after revocation acceptance");
+    assert.equal((await professional.get(origin + "/api/professional/matters", { maxRedirects: 0 })).status(), 200, "reinstated professional regains access with the same session");
+    assert.equal((await admin.auth.admin.updateUserById(professionalUserId, { ban_duration: "87600h" })).error, null);
+    const bannedStatuses = await denied("banned", professional);
+    const versionsAfter = (await admin.from("document_versions").select("id", { count: "exact", head: true }).eq("matter_id", referred[0].id)).count;
+    const mattersAfter = (await admin.from("deals").select("id", { count: "exact", head: true }).eq("professional_profile_id", profileId)).count;
+    assert.equal(versionsAfter, versionsBaseline, "revoked uploads stored nothing");
+    assert.equal(mattersAfter, mattersBefore, "revoked submissions created no Matter");
+    const { count: professionalNotes } = await admin.from("notifications").select("id", { count: "exact", head: true }).eq("recipient_email", professionalLogin.email.toLowerCase());
+    evidence.revokedProfessionalDenial = {
+      disabled: disabledStatuses, banned: bannedStatuses, dashboard: "denied (no document workspace rendered)",
+      reinstatement: "same session regains access after governed reinstatement", storedNothing: true,
+      staleSessionAuthorization: "none (session issued before revocation, role re-read per request)",
+      notificationsAddressedToProfessional: professionalNotes ?? 0,
+      documentDownload: "no professional document-download route exists (history exposes no storage paths)",
+      result: "PASS",
+    };
+
     evidence.professionalOperations = {
       registration: "public, idempotent per email", activation: "founder_admin only; professional self-activation denied",
       fixtures: ["profile linked to synthetic account in place of the emailed invite"],

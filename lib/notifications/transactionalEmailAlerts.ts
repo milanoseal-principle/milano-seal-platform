@@ -655,7 +655,8 @@ export async function reconcileCanonicalNotifications() {
  await sendOne({matterId:row.deal_id,matterReference:matter.data.deal_id??row.deal_id,recipient:row.recipient_email,type:row.type,subject:copy.subject,html:clientLifecycleEmailHtml(copy.subject,copy.body,matter.data.deal_id??row.deal_id)});}
  const vaBatch = await dispatchVaTaskNotifications(admin);
  const allianceBatch = await dispatchAllianceAssignmentNotifications(admin);
- return {queued_batch:pending.data.length,delivery_batch:rows.data?.length??0,va_task_batch:vaBatch,alliance_assignment_batch:allianceBatch,newly_uncertain:newlyUncertain,scope:'BOUNDED_CANONICAL_EVENT_BATCH'};
+ const professionalBatch = await dispatchProfessionalMatterNotifications(admin);
+ return {queued_batch:pending.data.length,delivery_batch:rows.data?.length??0,va_task_batch:vaBatch,alliance_assignment_batch:allianceBatch,professional_matter_batch:professionalBatch,newly_uncertain:newlyUncertain,scope:'BOUNDED_CANONICAL_EVENT_BATCH'};
 }
 
 /**
@@ -729,6 +730,42 @@ async function dispatchAllianceAssignmentNotifications(admin: ReturnType<typeof 
       matterId: row.deal_id, matterReference: reference, recipient: row.recipient_email, type: row.type,
       subject: String(row.subject ?? "Alliance assignment update"),
       html: clientLifecycleEmailHtml(String(row.subject ?? "Alliance assignment update"), String(row.message ?? ""), reference),
+    });
+    if (sent) attempted++;
+  }
+  return { candidates: rows.data?.length ?? 0, attempted };
+}
+
+/**
+ * Professional Matter notifications (template professional_matter_v1), queued by
+ * queueProfessionalNotification. Re-authorized at send time: the Matter must still be attributed to
+ * the profile, the profile must be active and bound to an account, and that account must still be
+ * enabled, unbanned, hold the professional role and use the queued address.
+ */
+async function dispatchProfessionalMatterNotifications(admin: ReturnType<typeof createAdminClient>) {
+  const rows = await admin.from("notifications")
+    .select("id,deal_id,recipient_email,type,subject,message,metadata")
+    .eq("template_id", "professional_matter_v1").in("delivery_status", ["pending", "failed"])
+    .is("send_claim", null).lt("delivery_attempts", 3).lte("next_send_at", new Date().toISOString())
+    .order("created_at").order("id").limit(50);
+  if (rows.error) throw Error("PROFESSIONAL_NOTIFICATION_QUEUE_UNAVAILABLE");
+  let attempted = 0;
+  for (const row of rows.data ?? []) {
+    const meta = (row.metadata ?? {}) as { professional_profile_id?: string };
+    if (!meta.professional_profile_id || !row.recipient_email || !row.deal_id) continue;
+    const matter = await admin.from("deals").select("deal_id,professional_profile_id").eq("id", row.deal_id).maybeSingle();
+    if (matter.error || matter.data?.professional_profile_id !== meta.professional_profile_id) continue;
+    const profile = await admin.from("professional_profiles").select("status,user_id,email").eq("id", meta.professional_profile_id).maybeSingle();
+    if (profile.error || !profile.data || profile.data.status !== "active" || !profile.data.user_id) continue;
+    if (String(profile.data.email ?? "").trim().toLowerCase() !== row.recipient_email) continue;
+    const account = await admin.auth.admin.getUserById(String(profile.data.user_id));
+    const user = account.data?.user;
+    if (account.error || !user || (await resolveServerRole(user)) !== "professional") continue;
+    const reference = matter.data.deal_id ?? row.deal_id;
+    const sent = await sendOne({
+      matterId: row.deal_id, matterReference: reference, recipient: row.recipient_email, type: row.type,
+      subject: String(row.subject ?? "Matter update"),
+      html: clientLifecycleEmailHtml(String(row.subject ?? "Matter update"), String(row.message ?? ""), reference),
     });
     if (sent) attempted++;
   }

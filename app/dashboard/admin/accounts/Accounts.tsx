@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { ACCOUNT_GOVERNANCE_FOUNDER_ROLES as founderRoles, ACCOUNT_GOVERNANCE_STAFF_ROLES as staffRoles } from "@/lib/auth/accountGovernanceRoles";
 
@@ -97,6 +97,7 @@ export function Accounts() {
 }
 
 function AccountDetail({ account, review, onReload }: { account: Account; review: Review; onReload: () => void }) {
+  const roleId = useId();
   const [role, setRole] = useState(account.role);
   const [disabled, setDisabled] = useState(account.disabled);
   const [reason, setReason] = useState("");
@@ -145,11 +146,13 @@ function AccountDetail({ account, review, onReload }: { account: Account; review
       <p>{account.role || "Unassigned"} · {status(account)}</p>
       {canEdit && !saved && (
         <form className="grid max-w-lg gap-3" onSubmit={submit}>
-          <label className="grid gap-1">Role
-            <select className={control} value={role} onChange={(event) => setRole(event.target.value)}>
+          <div className="grid gap-1">
+            {/* Explicit association: a wrapping label would also absorb the selected option's text into the name. */}
+            <label htmlFor={roleId}>Role</label>
+            <select id={roleId} className={control} value={role} onChange={(event) => setRole(event.target.value)}>
               {roles.map((value) => <option key={value} value={value}>{value || "Unassigned"}</option>)}
             </select>
-          </label>
+          </div>
           <label className="flex min-h-11 items-center gap-2">
             <input type="checkbox" checked={disabled} onChange={(event) => setDisabled(event.target.checked)} />
             Disable platform access

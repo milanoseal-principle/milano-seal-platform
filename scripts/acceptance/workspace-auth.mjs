@@ -14,7 +14,7 @@ import { exerciseRonJourney, startSyntheticBlueNotary } from "./ron-journey.mjs"
 import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
 import { exerciseItalyJourney, startSyntheticShippo } from "./italy-journey.mjs";
 import { startSyntheticResend } from "./synthetic-resend.mjs";
-import { exerciseNotificationDelivery } from "./notification-delivery.mjs";
+import { exerciseNotificationDelivery, exerciseLifecycleNotificationCompletion } from "./notification-delivery.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -384,7 +384,7 @@ try {
   // Uses the Alliance assignment notifications queued by alliance-operations.
   if (credentials.has("alliance-partner") && runs("alliance-operations") && runs("notification-delivery")) {
     stage = "notification-delivery";
-    await exerciseNotificationDelivery({ browser, origin: appOrigin, admin, credentials, evidence, resend, cronSecret });
+    await exerciseNotificationDelivery({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, resend, cronSecret });
   }
   // Corridor stages use their own Matters, so one failing does not hide the other's result. They run
   // after the professional stage: the public intake limiter is per client address and every stage
@@ -407,6 +407,10 @@ try {
   if (corridorFailures.length) {
     stage = corridorFailures.map(failure => failure.name).join("+");
     throw corridorFailures[0].error;
+  }
+  if (runs("notification-delivery")) {
+    stage = "notification-lifecycle";
+    await exerciseLifecycleNotificationCompletion({ admin, evidence, resend, origin: appOrigin, cronSecret, browser });
   }
   if (!commercialOnly && runs("revoked-account-denial")) {
     stage = "revoked-account-denial";
@@ -448,7 +452,7 @@ try {
   }
   // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
   // selectors and synthetic text, never credentials.
-  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
+  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || stage === "notification-delivery" || stage === "notification-lifecycle" || stage === "account-governance" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
     evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;

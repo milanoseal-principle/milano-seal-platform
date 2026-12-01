@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 export async function startSyntheticResend() {
   const apiKey = `re_synthetic_${randomUUID().replaceAll("-", "")}`;
   const webhookSecret = `whsec_${randomBytes(24).toString("base64")}`;
-  const state = { sent: [], rejected: [], unauthorized: 0, rejectNext: new Map(), emails: new Map() };
+  const state = { sent: [], rejected: [], dropped: [], unauthorized: 0, rejectNext: new Map(), dropNext: new Map(), emails: new Map() };
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -29,6 +29,12 @@ export async function startSyntheticResend() {
       const email = { id, to, subject: body.subject, tags: body.tags ?? [], idempotencyKey: req.headers["idempotency-key"] ?? null };
       state.emails.set(id, email);
       state.sent.push(email);
+      // Accepted, but the response is lost: the sender cannot know whether the provider took it.
+      if (to.some(address => (state.dropNext.get(address) ?? 0) > 0)) {
+        for (const address of to) state.dropNext.set(address, Math.max(0, (state.dropNext.get(address) ?? 0) - 1));
+        state.dropped.push(email);
+        return req.socket.destroy();
+      }
       return send(200, { id });
     }
     const lookup = path.match(/^\/emails\/([0-9a-f-]{36})$/);
@@ -52,6 +58,8 @@ export async function startSyntheticResend() {
     state,
     /** The next `count` sends to this synthetic address are rejected with a definitive 422. */
     rejectNextSends(address, count = 1) { state.rejectNext.set(address.toLowerCase(), count); },
+    /** The next `count` sends to this address are accepted and stored, then the connection drops before the response. */
+    dropNextResponses(address, count = 1) { state.dropNext.set(address.toLowerCase(), count); },
     /** A signed provider event for a message this double accepted. */
     signedEvent(type, emailId, { svixId } = {}) {
       const body = JSON.stringify({ type, created_at: new Date().toISOString(), data: { email_id: emailId } });

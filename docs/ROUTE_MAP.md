@@ -48,7 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
-754 source files (412 pages and 342 handlers).
+755 source files (413 pages and 342 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
@@ -462,6 +462,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/dashboard/alliance/dispatch` | PAGE | Page | `app/dashboard/alliance/dispatch/page.tsx` | L1 |
 | `/dashboard/alliance/intelligence-platform` | PAGE | Page | `app/dashboard/alliance/intelligence-platform/page.tsx` | L1 |
 | `/dashboard/alliance` | PAGE | Page | `app/dashboard/alliance/page.tsx` | L1 |
+| `/dashboard/alliance/performance` | PAGE | Page | `app/dashboard/alliance/performance/page.tsx` | L1 |
 | `/dashboard/alliance/platform` | PAGE | Page | `app/dashboard/alliance/platform/page.tsx` | L1 |
 | `/dashboard/alliance/quality` | PAGE | Page | `app/dashboard/alliance/quality/page.tsx` | L1 |
 | `/dashboard/alliance/referrals` | PAGE | Page | `app/dashboard/alliance/referrals/page.tsx` | L1 |
