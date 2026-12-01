@@ -57,8 +57,7 @@ export async function exerciseAccountGovernance({ browser, origin, admin, creden
       const page = await context.newPage();
       lastPage = page;
       await page.goto(origin + dashboard);
-      // The shell top bar also renders the active nav label as a heading; wait for the page's own.
-      await page.locator('xpath=//h1[normalize-space()="Account governance"][not(contains(@class,"ms-os-topbar__title"))]').waitFor();
+      await page.getByRole("heading", { level: 1, name: "Account governance" }).waitFor();
       await page.getByRole("button", { name: subject.email }).click();
       await page.getByRole("heading", { name: subject.email }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "Account review must fit the viewport");

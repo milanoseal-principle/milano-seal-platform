@@ -70,13 +70,32 @@ export async function exerciseNotificationDelivery({ browser, origin, admin, cre
         "banned professional's notices were not sent or claimed");
       assert.ok(!resend.state.sent.some(email => email.to.includes(professionalEmail)), "nothing reached the banned professional");
       assert.equal((await admin.auth.admin.updateUserById(accountIds.get("professional"), { ban_duration: "none" })).error, null);
+      // The first send after reinstatement is accepted by the provider but its response is lost.
+      resend.dropNextResponses(professionalEmail, 1);
       assert.equal((await cron()).status(), 200);
       const released = await professionalRows();
-      assert.ok(released.every(n => n.status === "sent" && n.provider_message_id && n.delivery_attempts === 1), "reinstated professional receives each notice once");
-      for (const n of released) {
+      const uncertain = released.filter(n => n.delivery_status === "unknown");
+      assert.equal(uncertain.length, 1, "the lost response is recorded as an uncertain send");
+      assert.deepEqual([uncertain[0].delivery_attempts, Boolean(uncertain[0].provider_message_id)], [1, false]);
+      assert.ok(released.filter(n => n !== uncertain[0]).every(n => n.status === "sent" && n.provider_message_id && n.delivery_attempts === 1),
+        "the other notices were accepted once");
+      const droppedEmail = resend.state.dropped.find(email => email.tags.some(tag => tag.value === uncertain[0].id));
+      assert.ok(droppedEmail, "the provider holds the message whose response was lost");
+      assert.equal((await cron()).status(), 200);
+      const afterSecondPass = (await professionalRows()).find(n => n.id === uncertain[0].id);
+      assert.deepEqual([afterSecondPass.delivery_status, afterSecondPass.delivery_attempts], ["unknown", 1], "an uncertain send is never retried blindly");
+      const signed = resend.signedEvent("email.delivered", droppedEmail.id);
+      const recovered = await request.post(origin + "/api/webhooks/resend", { headers: { ...signed.headers, "content-type": "application/json" }, data: signed.body, maxRedirects: 0 });
+      assert.equal(recovered.status(), 200, `signed provider evidence recovers the uncertain send (${recovered.status()})`);
+      const reconciled = (await professionalRows()).find(n => n.id === uncertain[0].id);
+      assert.deepEqual([reconciled.status, reconciled.delivery_status, reconciled.provider_message_id], ["sent", "delivered", droppedEmail.id],
+        "recovered from the provider's own record (tag and recipient), not by re-sending");
+      assert.equal((await cron()).status(), 200);
+      for (const n of await professionalRows()) {
         assert.equal(resend.state.sent.filter(email => email.tags.some(tag => tag.value === n.id)).length, 1, "exactly one provider send per notice");
       }
-      professionalNotices = { queued: queuedForProfessional.length, deniedWhileBanned: true, sentAfterReinstatement: released.length };
+      professionalNotices = { queued: queuedForProfessional.length, deniedWhileBanned: true, sentAfterReinstatement: released.length,
+        uncertainSend: "lost response → unknown, not retried, recovered from signed provider evidence, one provider send" };
     }
 
     evidence.notificationStage = "retry";
@@ -162,4 +181,41 @@ function byIdAfter(list, id) {
   const found = list.find(n => n.id === id);
   assert.ok(found, `notification ${id} present`);
   return found;
+}
+
+// After every corridor stage: each canonical Matter state event that maps to a client notification
+// has exactly one notice, addressed to that Matter's client, accepted by the provider exactly once.
+export async function exerciseLifecycleNotificationCompletion({ admin, evidence, resend, origin, cronSecret, browser }) {
+  const context = await browser.newContext();
+  try {
+    const cron = await context.request.get(origin + "/api/cron/notification-reconcile", { headers: { authorization: `Bearer ${cronSecret}` }, maxRedirects: 0 });
+    assert.equal(cron.status(), 200);
+    const second = await context.request.get(origin + "/api/cron/notification-reconcile", { headers: { authorization: `Bearer ${cronSecret}` }, maxRedirects: 0 });
+    assert.equal(second.status(), 200, "a second reconcile pass is a no-op");
+    const { data: pending, error: pendingError } = await admin.rpc("pending_matter_notification_events");
+    assert.equal(pendingError, null);
+    assert.deepEqual(pending, [], "every mapped state event has its notice");
+    const { data: notices, error } = await admin.from("notifications")
+      .select("id,deal_id,recipient_email,status,provider_message_id,idempotency_key,metadata")
+      .eq("template_id", "canonical_matter_lifecycle_v1");
+    assert.equal(error, null);
+    const matterIds = [...new Set(notices.map(n => n.deal_id))];
+    const { data: matters } = await admin.from("deals").select("id,email").in("id", matterIds);
+    const email = new Map(matters.map(m => [m.id, String(m.email ?? "").trim().toLowerCase()]));
+    const byStateEvent = new Map();
+    for (const n of notices) {
+      assert.equal(n.recipient_email, email.get(n.deal_id), "notice addressed to the Matter's own client");
+      const sends = resend.state.sent.filter(sent => sent.tags.some(tag => tag.value === n.id)).length;
+      assert.ok(sends <= 1, `at most one provider send per notice (${sends})`);
+      if (n.status === "sent") assert.equal(sends, 1, "a sent notice has exactly one provider acceptance");
+      const key = n.metadata?.state_event_id;
+      if (key) { assert.ok(!byStateEvent.has(key), "one notice per state event"); byStateEvent.set(key, n); }
+    }
+    const events = {};
+    for (const n of notices) events[n.metadata?.event] = (events[n.metadata?.event] ?? 0) + 1;
+    const unsent = notices.filter(n => n.status !== "sent").length;
+    evidence.lifecycleNotificationCompletion = { matters: matterIds.length, notices: notices.length, events, unsent, pendingStateEvents: 0, result: "PASS" };
+  } finally {
+    await context.close();
+  }
 }

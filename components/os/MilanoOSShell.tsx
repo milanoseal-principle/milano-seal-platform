@@ -465,7 +465,8 @@ export function MilanoOSShell({
               <div className="min-w-0">
                 <div className="ms-os-topbar__eyebrow">{eyebrow}</div>
                 <div className="ms-os-topbar__title-row">
-                  <h1 className="ms-os-topbar__title">{activeItem?.label ?? title}</h1>
+                  {/* Context label, not a heading: each page renders its own h1. */}
+                  <p className="ms-os-topbar__title">{activeItem?.label ?? title}</p>
                   <span className="ms-os-topbar__route hidden sm:inline">{pathname}</span>
                 </div>
                 <p className="ms-os-topbar__subtitle">{subtitle}</p>
