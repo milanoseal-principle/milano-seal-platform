@@ -17,6 +17,10 @@ The existing P12 catalog comparison found 11 applied, 12 missing, three partial,
 
 Migration 188 adds `sign_in_account_governance_history` plus `review_sign_in_accounts` and `govern_sign_in_account`. A read-only hosted check found all three absent, verified the two Auth timestamp columns it uses and confirmed that the migration owner can update `auth.users`. The migration creates no account changes at install time. After independent review, backup/restore rehearsal and authorized application, verify that the history table has RLS, that both procedures exist and are executable only by the intended service role, and that direct history writes remain unavailable to API roles. If application recovery is required, withdraw the candidate application and preserve the history table. Any necessary access correction requires a new governed event.
 
+### Direct GitHub recovery — focused release verification
+
+- Live read-only catalog check 2026-12-01 08:54:31.203151+00: 7/7 required exact signatures absent. [Staged release authority package](PHASE_V_RELEASE_AUTHORITY_PACKAGE.md) records canonical migration pins, prerequisites and exact-signature/privilege verification. No hosted application or complete upgrade rehearsal performed. Production remains NO-GO.
+
 ## Prior execution directive evidence
 
 PR #602 is merged into `main` at `be225849`. The published candidate `e93e83fbb744041660216645e12944afa08feaf1` has the same source tree as that merge. Earlier: #597–#601 merged (#601 from the Codex branch: jurisdiction discovery, courier address projection, current financial clearance for shipments, P22 Italy courier fixture).
