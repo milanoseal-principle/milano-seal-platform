@@ -351,6 +351,12 @@ try {
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   accountIds.set("release-founder", releaseUser.data.user.id);
+  // The development commercial stage asserts global founder-portfolio totals for its own Matter,
+  // so it runs before corridor stages add their own accepted obligations and collections.
+  if (appMode !== "production" && runs("commercial-checkout")) {
+    stage = "commercial-checkout";
+    await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
+  }
   // Corridor stages use their own Matters, so one failing does not hide the other's result.
   const corridorFailures = [];
   for (const [name, exercise] of [
@@ -405,9 +411,6 @@ try {
     } finally {
       await gateContext.close();
     }
-  } else {
-    stage = "commercial-checkout";
-    await exerciseCommercialCheckout({ browser, origin: appOrigin, admin, matterId, credentials, evidence, namespace, sql });
   }
   evidence.result = "PASS";
 } catch (error) {
