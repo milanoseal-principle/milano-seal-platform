@@ -13,6 +13,7 @@ export async function exerciseAccountGovernance({ browser, origin, admin, creden
   users.push(account);
 
   const contexts = [];
+  let lastPage = null;
   async function contextFor(viewport) {
     const context = await browser.newContext({ viewport, serviceWorkers: "block" });
     contexts.push(context);
@@ -54,8 +55,10 @@ export async function exerciseAccountGovernance({ browser, origin, admin, creden
 
     async function openAccount(context) {
       const page = await context.newPage();
+      lastPage = page;
       await page.goto(origin + dashboard);
-      await page.getByRole("heading", { name: "Account governance" }).waitFor();
+      // The shell top bar also renders the active nav label as a heading; wait for the page's own.
+      await page.locator('xpath=//h1[normalize-space()="Account governance"][not(contains(@class,"ms-os-topbar__title"))]').waitFor();
       await page.getByRole("button", { name: subject.email }).click();
       await page.getByRole("heading", { name: subject.email }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "Account review must fit the viewport");
@@ -99,6 +102,11 @@ export async function exerciseAccountGovernance({ browser, origin, admin, creden
       result: "PASS", realSupabaseAuth: true, renderedViewports: ["1280x800", "390x844"],
       auditEntries: review.history.length, staleSessionRefused: true, retryIdempotent: true, staleChangeRefused: true,
     };
+  } catch (error) {
+    evidence.accountGovernanceFailure = lastPage
+      ? { url: lastPage.url(), text: (await lastPage.innerText("body").catch(() => "")).replace(/\s+/g, " ").slice(-1500) }
+      : null;
+    throw error;
   } finally {
     await Promise.all(contexts.map(context => context.close()));
   }

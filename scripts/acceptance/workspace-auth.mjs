@@ -448,7 +448,7 @@ try {
   }
   // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
   // selectors and synthetic text, never credentials.
-  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
+  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || stage === "notification-delivery" || stage === "account-governance" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
     evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;
