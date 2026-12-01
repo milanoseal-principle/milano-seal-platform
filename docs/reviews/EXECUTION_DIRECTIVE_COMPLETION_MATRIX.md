@@ -6,7 +6,7 @@ Classifications: `IMPLEMENTED_AND_VERIFIED` (isolated disposable evidence below)
 `STAGED_ONLY`. "Verified" always means verified in a disposable loopback Supabase with all canonical
 migrations applied and synthetic fixtures only. Nothing here is hosted, deployed or live verified.
 
-Migrations: **186** (170 existing + 16 forward). The 11 protected hashes are unchanged and verified.
+Migrations: **187** (170 existing + 17 forward). The 11 protected hashes are unchanged and verified.
 
 | # | Migration | SHA-256 |
 |---|---|---|
@@ -26,8 +26,9 @@ Migrations: **186** (170 existing + 16 forward). The 11 protected hashes are unc
 | 184 | `20261201110000_shipment_leg_custody_hash_compatibility.sql` | `cf2b3f9b3cd710eb5557563ac68c517e0b6d9082d5145e23aa3ff2ad358eb2dd` |
 | 185 | `20261201120000_alliance_partner_escalation_and_profile.sql` | `a42fd0ed34cf8ef215afa8f960a04f06d98bc6ac6a6db7b35fc598b0dd3ef370` |
 | 186 | `20261201130000_document_version_rejection.sql` | `b368190cb93e77eff041ef08457411f123e23ee2dde1a7695ce5a4b24186ffa8` |
+| 187 | `20261201140000_alliance_assignment_coverage_authority.sql` | `ae591b3b3b9cfb3dcc70e34392637144718b653e8e077aafaf8761c0799e8855` |
 
-The review inventory contains 27 candidate migrations: 11 historical pins and 16 forward additions. Actual pending production history must be reconciled against the hosted database before approval or dispatch. 178–181 align fresh installs with hosted schema facts recorded in the P12 hosted metadata; 180 also revokes anon/authenticated SELECT on `client_safe_documents_view` (a tightening that needs production approval).
+The review inventory contains 28 candidate migrations: 11 historical pins and 17 forward additions. Actual pending production history must be reconciled against the hosted database before approval or dispatch. 178–181 align fresh installs with hosted schema facts recorded in the P12 hosted metadata; 180 also revokes anon/authenticated SELECT on `client_safe_documents_view` (a tightening that needs production approval).
 
 | § | Requirement | Classification | Evidence / remaining |
 |---|---|---|---|
@@ -62,7 +63,7 @@ The review inventory contains 27 candidate migrations: 11 historical pins and 16
 | 41 | Security conservation | IMPLEMENTED_AND_VERIFIED (review pending) | authoritative roles on 49 route files; in-route guards on 13 proxy-only admin routes; portal/counsel banned denial; revoked-account acceptance 36+ requests denied with unchanged tables; **Phase V API-role exposure sweep**: on a canonical install 20 public tables were reachable with the anon key (no RLS or `USING (true)` for public), including `identifier_locks` (codice fiscale values), `clients`, `signers`, `payment_records`; verified anon GET 200 / INSERT 201, 401 after migration 181. Hosted snapshot shows those that exist there already protected. The acceptance runner fails on any new exposure (allowlist: `compliance_rules`, `ux_learning_events`). Migration 185 restricts profile-change history and `partner_update_profile` to the service role. This is source and isolated evidence, with hosted grants and independent review still pending. |
 | 42–44 | Disposable environment, migrations, full validation | IMPLEMENTED_AND_VERIFIED | clean exact-SHA production-mode run passed; 185 migrations replayed and fixtures cleaned |
 | 46–47 | Hosted CI, branch protection | EXTERNAL_AUTHORITY_BLOCKED | Confirmed by GitHub annotation on PR #597 run #585: "account is locked due to a billing issue". Ruleset 21671475 is active but targets no branch (empty include list); `main` has no effective rules. See `HOSTED_CI_RUNNER_ALLOCATION_INVESTIGATION.md`. |
-| 48 | Independent protected-source review | EXTERNAL_AUTHORITY_BLOCKED | `INTAKE_ACCESS_REVIEW_REBIND_EVIDENCE.md`, `AUTHORITATIVE_ROLE_RESOLUTION_REVIEW.md` |
+| 48 | Independent protected-source review | EXTERNAL_AUTHORITY_BLOCKED | `INTAKE_ACCESS_REVIEW_REBIND_EVIDENCE.md`, `AUTHORITATIVE_ROLE_RESOLUTION_REVIEW.md`. `scripts/validate-final-branch-salvage-audit.mjs` reports FAIL for this branch because migrations 186 and 187 are protected-path changes not on its approved-additive list; adding them is an approval decision and is deliberately left to an independent reviewer (not self-approved). |
 | 49–56 | Archive rehearsal, production SQL, deploy, live Wise/Resend, new customer | EXTERNAL_AUTHORITY_BLOCKED | gated on §46–48; the 26-candidate inventory requires hosted-history reconciliation, independent source approval, and an authorized isolated rehearsal |
 | 57 | Tiffany historical exception | EXTERNAL_AUTHORITY_BLOCKED | no Wise provider access in this environment; not reopened |
 
@@ -110,7 +111,10 @@ and every international, notification, intelligence, hosted, deployment and live
 | ij1–ij23 | `49df3621`–`a6afe695` | production / development | FAIL → fixed | logistics guard, design-state packet execution, quote route facts, closed-checkout final balance, in-person authority submission (183), shipment custody hashing (184), route-fact loss after acceptance, release refusal codes, return address/customs configuration |
 | ij24 | `340b091e` | development (API sign-in) | Italy journey PASS 17/17 | run FAIL only in the appended commercial-checkout stage (founder portfolio browser step) |
 | full-d8r | `e93e83fb` (reused production build of `33326dcf`; only acceptance scripts differed) | production | PASS 9/9 | recovered from the originating session's evidence file: RON, Italy stage, Italy production segment, Alliance (six-event history), professional, VA, revoked-account denial, checkout closed; 185 migrations. Reused build: not certification evidence; superseded by the clean run below. |
-| pdoc2 | `76319c2e` | production (fresh build) | PASS | professional stage incl. document submit → reject → correct → approve |
+| pdoc2 | `76319c2e7b3a633336f5fca82d6e9d471c7acc04` | production (fresh build; no reused build recorded) | PASS 9/9 | re-inspected from the run's evidence file: 186 migrations, exposure sweep clean, anonymous private-storage denial, professional stage incl. document submit → reject → correct → approve (`SUBMIT_REJECT_CORRECT_APPROVE`), checkout gate closed |
+| al187 | `575888bd92d9facb4f2af8beba6f56571d030a8e` | production (fresh build) | PASS 9/9 (base only) | 187 migrations; the stage filter was misnamed (`alliance` instead of `alliance-operations`), so only authentication, navigation, denial and the exposure sweep ran: not Alliance evidence |
+| ap9311 | `9311d7e0f0941315616aaab6377d0383fced7a0b` | production (fresh build) | FAIL in professional rendered check | Alliance stage PASS in full (performance records, reassignment refused at the database boundary, coverage `ENFORCED_ROUTE_AND_DATABASE`); professional rendered check found every history row named by the generic label (versions stored the label as `file_name`), fixed in `b1764250` |
+| P23 | `7267eaf3` + uncommitted harness scenarios (committed in `575888bd`) | real PostgreSQL 16.15 (native, loopback) | PASS 40/40 | adds ALLIANCE_ASSIGN_DUPLICATE_10 (one assignment), ALLIANCE_SUSPENSION_BEFORE_ASSIGN (assignment waits on the row lock and is refused after the suspension commits), ALLIANCE_COMMISSION_EXPIRY_AFTER_ASSIGN (profile change waits for the in-flight assignment; later assignments refused) |
 | clean-e93e83fb | `e93e83fbb744041660216645e12944afa08feaf1` | production, fresh build `Cd-YYYkKEKEiq5L0xwuNS` | PASS 9/9 | 185 migrations; RON 14/14; Italy fulfillment 6/6; Italy production segment 12/12 through returned-apostille translation QC and identifier lock; Alliance (six correlated activities and six queued notifications, neither provider delivery nor rendered operations), Professional and VA passed; revoked denial 54/54; checkout closed; exposure sweep reached only allowed `compliance_rules`. |
 | it2–it4 | `e381f4ef`+ | production | FAIL → fixed → PASS | exposure sweep passes; identifier view read superseded locks; Italy 6/6 |
 

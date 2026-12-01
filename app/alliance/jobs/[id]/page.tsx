@@ -78,10 +78,9 @@ export default function AllianceJobDetailPage() {
         router.push("/alliance/jobs");
         return;
       }
-      // Refresh local state from API response
-      setAssignment((prev) =>
-        prev ? { ...prev, assignment_status: data.assignment?.assignment_status ?? prev.assignment_status } : prev,
-      );
+      // Reload the persisted assignment (the action route answers with the dispatch record, not
+      // the assignment), so the page always reflects canonical state.
+      await fetchAssignment();
     } catch {
       setActionError("Network error. Please try again.");
     } finally {

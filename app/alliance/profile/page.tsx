@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { AllianceShell } from "@/components/alliance/AllianceShell";
 import { AllianceReadinessScore } from "@/components/alliance/AllianceReadinessScore";
 import { AllianceStatusRail } from "@/components/alliance/AllianceStatusRail";
+import { AlliancePartnerSelfService } from "@/components/alliance/AlliancePartnerSelfService";
 
 export default async function AllianceProfilePage() {
   const supabase = await createClient();
@@ -85,9 +86,11 @@ export default async function AllianceProfilePage() {
             ))}
           </div>
           <p style={{ fontSize: 12, color: "#A8A29A", marginTop: 20, marginBottom: 0 }}>
-            To update your profile, contact the Milano Seal team via the Support section.
+            Partner type, jurisdictions and categories are maintained by Milano Seal operations. Update your contact details below.
           </p>
         </div>
+
+        <AlliancePartnerSelfService />
       </div>
     </AllianceShell>
   );

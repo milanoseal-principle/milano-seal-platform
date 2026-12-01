@@ -319,10 +319,39 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.deepEqual(renderedEvidence, { desktop: 4, mobile: 5 }, "history reloads from persisted records");
     const { count: renderedAccepted } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("id", renderedAssignment).eq("assignment_status", "accepted");
     assert.equal(renderedAccepted, 1, "rendered accept persisted");
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      await page.goto(origin + "/alliance/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
+      const contact = page.getByRole("region", { name: "Contact details" });
+      await contact.waitFor({ timeout: 60000 });
+      const { data: beforeProfile } = await admin.from("operator_profiles").select("state,secondary_states,notary_commission_expires,onboarding_status").eq("id", profileId).single();
+      await contact.getByLabel("Region").fill("Tampa Bay");
+      await contact.getByRole("button", { name: "Save contact details" }).click();
+      await contact.getByText("Contact details saved.").waitFor({ timeout: 30000 });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await contact.waitFor({ timeout: 60000 });
+      assert.equal(await contact.getByLabel("Region").inputValue(), "Tampa Bay", "rendered contact change persists across reload");
+      const { data: afterProfile } = await admin.from("operator_profiles").select("state,secondary_states,notary_commission_expires,onboarding_status,region").eq("id", profileId).single();
+      const { region, ...verificationAfter } = afterProfile;
+      assert.equal(region, "Tampa Bay");
+      assert.deepEqual(verificationAfter, beforeProfile, "self-service cannot alter territory, commission or standing");
+      const { data: regionLog } = await admin.from("operator_profile_changes").select("field,new_value").eq("operator_id", profileId).eq("field", "region");
+      assert.deepEqual(regionLog.map(r => r.new_value), ["Tampa Bay"], "rendered change logged once");
+      const coverageSection = page.getByRole("region", { name: "Coverage and credentials" });
+      assert.match(await coverageSection.innerText(), /Licensed territory[\s\S]*(FL|Florida)/, "coverage shown read-only");
+      assert.equal(await coverageSection.getByRole("textbox").count(), 0, "no editable verification fields");
+      const performanceSection = page.getByRole("region", { name: "Assignment performance" });
+      assert.match(await performanceSection.innerText(), /Assignments\s*\d+/, "partner sees its own ACTUAL assignment count");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, `profile has no horizontal scroll on mobile (${overflow}px)`);
+    }
     const evidenceProbe = await other.post(origin + `/api/alliance/jobs/${renderedAssignment}/evidence`, { headers: { origin }, maxRedirects: 0,
       multipart: { kind: "evidence", note: "not mine", file: { name: "x.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") } } });
     assert.equal(evidenceProbe.status(), 404, "other partner cannot upload evidence to this assignment");
-    evidence.allianceRendered = { desktop: "accept, progress (with empty-note validation), evidence upload, escalation", mobile: "correction banner, correction response, no horizontal scroll", reload: "PASS" };
+    evidence.allianceRendered = { desktop: "accept, progress (with empty-note validation), evidence upload, escalation", mobile: "correction banner, correction response, profile contact maintenance, read-only coverage, own performance, no horizontal scroll", reload: "PASS" };
     evidence.allianceStage = "suspension";
     assert.equal((await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { onboarding_status: "suspended" } })).status(), 200);
     const suspendedAccept = await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" });
