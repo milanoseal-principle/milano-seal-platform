@@ -6,7 +6,7 @@ Classifications: `IMPLEMENTED_AND_VERIFIED` (isolated disposable evidence below)
 `STAGED_ONLY`. "Verified" always means verified in a disposable loopback Supabase with all canonical
 migrations applied and synthetic fixtures only. Nothing here is hosted, deployed or live verified.
 
-Migrations: **184** (170 existing + 14 forward). The 11 protected hashes are unchanged and verified.
+Migrations: **185** (170 existing + 15 forward). The 11 protected hashes are unchanged and verified.
 
 | # | Migration | SHA-256 |
 |---|---|---|
@@ -24,8 +24,9 @@ Migrations: **184** (170 existing + 14 forward). The 11 protected hashes are unc
 | 182 | `20261201090000_governed_matter_closure.sql` | `2fc7ce06e495c69cb96c3af82a80f13e3c410c55ce0c18cf3d6c472de89f9b98` |
 | 183 | `20261201100000_in_person_authority_submission.sql` | `28987f7bebf981c8aab8787f2fd4c2d158a52c1adb4b5255bd9233abedcbc87c` |
 | 184 | `20261201110000_shipment_leg_custody_hash_compatibility.sql` | `cf2b3f9b3cd710eb5557563ac68c517e0b6d9082d5145e23aa3ff2ad358eb2dd` |
+| 185 | `20261201120000_alliance_partner_escalation_and_profile.sql` | `a42fd0ed34cf8ef215afa8f960a04f06d98bc6ac6a6db7b35fc598b0dd3ef370` |
 
-All fourteen are part of the protected release package (25 pending in total, not 11). 178–181 align fresh installs with hosted schema facts recorded in the P12 hosted metadata; 180 also revokes anon/authenticated SELECT on `client_safe_documents_view` (a tightening that needs production approval).
+All fifteen are part of the protected release package (26 pending in total, not 11). 178–181 align fresh installs with hosted schema facts recorded in the P12 hosted metadata; 180 also revokes anon/authenticated SELECT on `client_safe_documents_view` (a tightening that needs production approval).
 
 | § | Requirement | Classification | Evidence / remaining |
 |---|---|---|---|
@@ -40,8 +41,8 @@ All fourteen are part of the protected release package (25 pending in total, not
 | 12 | Founder operations | IMPLEMENTED_ACCEPTANCE_PENDING | commercial policy management/approval/revocation not exercised |
 | 13 | Administrator operations | IMPLEMENTED_ACCEPTANCE_PENDING | review queue, VA reassignment, partner binding verified; account/role/status management not exercised |
 | 14 | Operator operations | IMPLEMENTED_ACCEPTANCE_PENDING | domestic synthetic journey verified; international steps pending |
-| 15 | Alliance management | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: registration, binding, approval, compliance review route (new), Tool Belt and identity verification restricted to administrators, eligibility reached only through governed APIs, ineligible-dispatch denial, real assignment, decline, escalation, operator review/corrections (migration 174), suspension blocks acceptance, commission application review (migration 175 fixed fresh installs), revocation route (new), notifications, activity correlation. Not exercised: performance records, jurisdiction-coverage enforcement. |
-| 16 | Alliance partner | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: bound-profile resolution fix, own-assignment visibility without pricing/PII, progress, same-Matter evidence, correction response, persisted history, accept → start → complete, open correction blocks completion, isolation, revoked denial, authority denial. Not exercised: partner profile maintenance, partner-initiated escalation, rendered partner UI, jurisdiction restriction. |
+| 15 | Alliance management | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: registration, binding, approval, compliance review route (new), Tool Belt and identity verification restricted to administrators, eligibility reached only through governed APIs, ineligible-dispatch denial, real assignment, decline, escalation, operator review/corrections (migration 174), suspension blocks acceptance, commission application review (migration 175 fixed fresh installs), revocation route (new), notifications, activity correlation. Post-#601: assignment-time coverage enforcement (execution state must be in the operator's licensed territory; notarial work needs a verified, unexpired commission; unresolved facts refuse) and administrator-only commission/territory recording — verified in full-d8r. Not exercised: performance records. |
+| 16 | Alliance partner | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: bound-profile resolution fix, own-assignment visibility without pricing/PII, progress, same-Matter evidence, correction response, persisted history, accept → start → complete, open correction blocks completion, isolation, revoked denial, authority denial. Post-#601 (migration 185, verified in full-d8r): partner-initiated escalation on own assignment (cross-partner refused, assigner notified once), self-service contact profile with immutable change log (territory/commission refused), persistence after reload, jurisdiction restriction at assignment. Not exercised: rendered partner UI. |
 | 17 | VA management | IMPLEMENTED_AND_VERIFIED (except reporting) | assignment, supervisor review, correction, reassignment, notifications (migration 173). Stagnation detection and performance reporting not exercised. |
 | 18 | Virtual assistant | IMPLEMENTED_AND_VERIFIED | full lifecycle (migration 171), rendered `/va/tasks` at 390 px with reload, notifications queued atomically to authorized internal recipients and dispatched through the canonical path (migration 173), disabled and banned denial, authority denial. Task rejection is not a supported transition. |
 | 19 | Professional 360 | IMPLEMENTED_ACCEPTANCE_PENDING | Verified: registration, activation, profile maintenance, canonical submission (428 fix), signed handoff links with attribution and tamper fail-closed, tracking with status visibility (stage, payment, execution, authentication, courier), isolation, no money fields, authority denial. Not implemented: professional document upload; approved-invoice amounts are intentionally not exposed (policy decision needed). |
@@ -106,5 +107,6 @@ and every international, notification, intelligence, hosted, deployment and live
 | ron13 | `ff00ebdb` | production | PASS | RON journey 14/14 |
 | full-ff00 | `ff00ebdb` | production | PASS 9/9 | all stages: RON, Italy, VA, Alliance, Professional, revoked-account denial 54/54, checkout gate closed; 180 migrations |
 | ij1–ij23 | `49df3621`–`a6afe695` | production / development | FAIL → fixed | logistics guard, design-state packet execution, quote route facts, closed-checkout final balance, in-person authority submission (183), shipment custody hashing (184), route-fact loss after acceptance, release refusal codes, return address/customs configuration |
+| full-d8r | `e93e83fb` (build of `33326dcf`, same app code) | production | PASS 9/9 | RON 14/14, Italy stage, Italy journey production segment (stops at the closed-checkout final balance by design), Alliance with coverage/escalation/profile, professional, VA, revoked-account denial, checkout gate closed; 185 migrations; exposure sweep clean. Earlier full-c7/full-b6 failures were acceptance ordering (shared loopback intake limit) and expected-list updates |
 | ij24 | `340b091e` | development (API sign-in) | Italy journey PASS 17/17 | run FAIL only in the appended commercial-checkout stage (founder portfolio browser step) |
 | it2–it4 | `e381f4ef`+ | production | FAIL → fixed → PASS | exposure sweep passes; identifier view read superseded locks; Italy 6/6 |
