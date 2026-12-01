@@ -49,6 +49,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 ## Application Route Inventory
 
 752 source files (411 pages and 341 handlers).
+749 source files (411 pages and 338 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
