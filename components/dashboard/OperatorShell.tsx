@@ -2,6 +2,10 @@
 
 import { MilanoOSShell, type MilanoOSNavItem } from "@/components/os/MilanoOSShell";
 
+import { canReviewSignInAccounts } from "@/lib/auth/accountGovernanceRoles";
+
+const ACCOUNTS_NAV: MilanoOSNavItem = { href: "/dashboard/admin/accounts", label: "Account governance", icon: "settings", group: "System", hint: "Review and govern sign-in access" };
+
 const NAV: MilanoOSNavItem[] = [
   { href: "/dashboard/marketing/counsel", label: "Counsel Inquiries", icon: "filePlus", group: "Matter", hint: "First-contact review and notification evidence" },
   { href: "/dashboard", label: "Today", icon: "activity", group: "Matter", hint: "Live Matter posture" },
@@ -57,7 +61,7 @@ export function OperatorShell({ children, role }: { children: React.ReactNode; r
   return (
     <MilanoOSShell
       mode="operator"
-      nav={NAV}
+      nav={canReviewSignInAccounts(role) ? [...NAV, ACCOUNTS_NAV] : NAV}
       eyebrow="Matter · Execution · Corridor"
       title="Milano Execution Center"
       subtitle="Canonical Matter truth → governed execution → destination corridor intelligence"
