@@ -37,6 +37,7 @@ try{
  await check('CASE_16','courier cannot bypass custody release',async()=>{const shipment=randomUUID();await db.query("insert into shippo_shipments(id,matter_id,shippo_rate_id,rate_status) values($1,$2,'SIM-RATE','SHIPPING_RATE_SELECTED')",[shipment,matter]);await assert.rejects(()=>db.query('select claim_final_delivery_label($1,$2,$3)',[actor,matter,shipment]),/EXACT_DOCUMENT_RELEASE/);});
  await check('CASE_17','wrong release version rejected',async()=>assert.rejects(()=>release([returned]),/RELEASE_VERSION|COMPLETE_RELEASE/));
  await check('CASE_18','valid exact chain releases once with actual custody',async()=>{await versionBytes(admin,matter,returned);const first=(await release([final])).rows[0].result;assert.equal((await release([final])).rows[0].result.hash,first.hash);assert.equal(Number((await db.query("select count(*) n from custody_ledger where deal_id=$1 and event='DOC_RELEASE_CONFIRMED'",[matter])).rows[0].n),1);report.release_custody_hash=first.hash;});
+ let italyMatter;
  await check('CASE_19','Florida-origin Italy-bound Power of Attorney: route review stays governed and the exact chain releases once',async()=>{
   const italyRoute=projectQuoteRouteIntelligence({destination_country:'Italy',origin_state:'Florida',document_type:'Power of Attorney'});
   report.italy_route={review_required:italyRoute.reviewRequired,review_codes:italyRoute.reviewCodes};
@@ -55,6 +56,28 @@ try{
   assert.equal((await db.query('select destination_country from deals where id=$1',[italy.matter])).rows[0].destination_country,'Italy');
   report.italy_release_custody_hash=first.hash;
   report.italy_courier=await exerciseItalyCourier({db,matterId:italy.matter,actor});
+  italyMatter=italy.matter;
+ });
+ await check('CASE_20','governed closure: premature and unauthorized closure refused; the delivered Italy Matter closes exactly once and keeps its history',async()=>{
+  const blockers=async(id,basis='PHYSICAL_DELIVERY')=>(await db.query('select public.matter_closure_blockers($1,$2) b',[id,basis])).rows[0].b;
+  const close=(id,basis='PHYSICAL_DELIVERY',who=actor)=>db.query('select public.close_matter_governed($1,$2,$3,$4) r',[who,id,basis,'Synthetic governed closure after delivery']);
+  const open=randomUUID();await db.query("insert into deals(id,deal_id,email,status) values($1,$2,'closure@example.invalid','intake_received')",[open,'SIM-'+open]);
+  const premature=await blockers(open);
+  for(const code of ['FINANCIAL_CLEARANCE_REQUIRED','AUTHORIZED_RELEASE_REQUIRED','DELIVERY_EVIDENCE_REQUIRED'])assert.ok(premature.includes(code),code);
+  await assert.rejects(()=>close(open),/MATTER_CLOSURE_BLOCKED/);
+  const operator=randomUUID();await db.query("insert into auth.users(id,email,raw_app_meta_data) values($1,'closure-operator@example.invalid','{\"role\":\"admin_operator\"}')",[operator]);
+  await assert.rejects(()=>close(italyMatter,'PHYSICAL_DELIVERY',operator),/GOVERNANCE_FORBIDDEN/);
+  await assert.rejects(()=>close(italyMatter,'DIGITAL_RELEASE'),/MATTER_CLOSURE_BLOCKED/);
+  assert.deepEqual(await blockers(italyMatter),[]);
+  const before=(await db.query("select count(*) filter (where event='DOC_RELEASE_CONFIRMED') r from custody_ledger where deal_id=$1",[italyMatter])).rows[0].r;
+  const closed=(await close(italyMatter)).rows[0].r;assert.equal(closed.duplicate,false);
+  const replay=(await close(italyMatter)).rows[0].r;assert.equal(replay.duplicate,true);assert.equal(replay.custody_hash,closed.custody_hash);
+  const after=(await db.query("select status,completed_at from deals where id=$1",[italyMatter])).rows[0];assert.equal(after.status,'completed');assert.ok(after.completed_at);
+  const ledger=(await db.query("select count(*) filter (where event='MATTER_CLOSED') c, count(*) filter (where event='DOC_RELEASE_CONFIRMED') r from custody_ledger where deal_id=$1",[italyMatter])).rows[0];
+  assert.equal(Number(ledger.c),1);assert.equal(Number(ledger.r),Number(before),'release history preserved');
+  assert.equal((await db.query("select custody_status from matter_shipment_legs where matter_id=$1 and leg_type='final_international'",[italyMatter])).rows[0].custody_status,'delivered','delivery history preserved');
+  await assert.rejects(()=>db.query("update matter_closures set reason='rewritten closure reason' where matter_id=$1",[italyMatter]),/MATTER_CLOSURE_IMMUTABLE/);
+  report.italy_closure={custody_hash:closed.custody_hash,basis:'PHYSICAL_DELIVERY'};
  });
  report.registry_hash_after=registryHash();assert.equal(report.registry_hash_after,report.registry_hash_before);Object.assign(report,{matter_id:matter,origin:'Florida',destination:'France',document_type:'Power of Attorney',authority_id:authority,submission_reference:'SIM-AUTHORITY-SUBMISSION',source_version_id:source,submitted_version_id:submitted,returned_version_id:returned,release_version_id:final,versions:(await db.query('select id,stage,file_hash,parent_version_id,approval_status from document_versions where matter_id=$1 order by id',[matter])).rows,scope:'SYNTHETIC_ISSUING_AUTHORITY_NOT_LEGAL_ACCEPTANCE',status:'PASS'});
  const policy=randomUUID();await db.query("insert into policy_versions(id,policy_type,version,effective_at,status,content_sha256,content_reference,required_surfaces,created_by) values($1,'TERMS_OF_SERVICE','SIM-RESTORE','2026-01-01','active',$2,'simulation:policy',array['simulation'],$3)",[policy,'d'.repeat(64),actor]);
