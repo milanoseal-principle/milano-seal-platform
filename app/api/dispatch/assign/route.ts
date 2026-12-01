@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { canOperatorReceiveAssignment } from "@/lib/alliance/operatorEligibilityGate";
 import { isRoutingEligible, type OperatorAvailabilityState } from "@/lib/alliance/operatorAvailability";
 import { requireDispatchOperator } from "@/lib/dispatch/serverAuth";
-import { evaluateAssignmentCoverage } from "@/lib/alliance/assignmentCoverage";
+import { evaluateAssignmentCoverage, coverageRefusalFromError } from "@/lib/alliance/assignmentCoverage";
 
 export const runtime = "nodejs";
 
@@ -83,6 +83,10 @@ export async function POST(request: NextRequest) {
   });
 
   if (error || !data) {
+    const coverageRefusal = coverageRefusalFromError(error?.message);
+    if (coverageRefusal) {
+      return NextResponse.json({ error: "OPERATOR_COVERAGE_REQUIRED", blockers: coverageRefusal, enforced_by: "database" }, { status: 403 });
+    }
     const conflict = String(error?.message ?? "").includes("STATE_CONFLICT");
     return NextResponse.json(
       { error: conflict ? "DISPATCH_STATE_CONFLICT" : "DISPATCH_ASSIGNMENT_FAILED" },

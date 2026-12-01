@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canOperatorReceiveAssignment } from "@/lib/alliance/operatorEligibilityGate";
 import { isRoutingEligible, type OperatorAvailabilityState } from "@/lib/alliance/operatorAvailability";
+import { coverageRefusalFromError } from "@/lib/alliance/assignmentCoverage";
 import { requireDispatchOperator } from "@/lib/dispatch/serverAuth";
 
 export async function POST(req: NextRequest) {
@@ -47,6 +48,10 @@ export async function POST(req: NextRequest) {
     p_assigned_by: auth.actor,
   });
   if (error || !data) {
+    const coverageRefusal = coverageRefusalFromError(error?.message);
+    if (coverageRefusal) {
+      return NextResponse.json({ error: "OPERATOR_COVERAGE_REQUIRED", blockers: coverageRefusal, enforced_by: "database" }, { status: 403 });
+    }
     const conflict = String(error?.message ?? "").includes("STATE_CONFLICT");
     return NextResponse.json(
       { error: conflict ? "DISPATCH_STATE_CONFLICT" : "DISPATCH_REASSIGNMENT_FAILED" },
