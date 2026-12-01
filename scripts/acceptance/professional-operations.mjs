@@ -142,6 +142,61 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
     assert.equal(submissionActivity.length, 2, "audit correlation for both submissions");
     evidence.professionalDocuments = "SUBMIT_REJECT_CORRECT_APPROVE";
 
+    evidence.professionalStage = "rendered-document-workspace";
+    const rendered = {};
+    for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+      const context = await browser.newContext({ viewport });
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: professionalLogin, maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      await page.goto(origin + "/professional/matters", { waitUntil: "domcontentloaded", timeout: 90000 });
+      const section = page.getByRole("region", { name: new RegExp(`^Documents for ${referred[0].deal_id}`) });
+      const historyList = section.getByRole("list", { name: "Submission history" });
+      await historyList.waitFor({ timeout: 60000 });
+      const rowCount = async () => historyList.getByRole("listitem").count();
+      const before = await rowCount();
+      if (label === "desktop") {
+        assert.equal(before, 2, "rendered history shows both persisted submissions");
+        assert.ok(await section.getByText("Correction requested").isVisible(), "rejected status rendered");
+        assert.ok(await section.getByText("Approved").isVisible(), "approved status rendered");
+        assert.ok(await section.getByText("Unsigned draft; please submit the executed original").isVisible(), "review feedback rendered");
+        assert.equal(await section.getByRole("button", { name: "Submit corrected document" }).count(), 0, "an already corrected rejection offers no second correction");
+      }
+      const fileInput = section.getByLabel(/Add a document|Corrected file/);
+      await fileInput.setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text") });
+      await section.getByRole("button", { name: /^Submit/ }).click();
+      await section.getByText("Only PDF, JPEG or PNG files can be submitted.").waitFor({ timeout: 15000 });
+      assert.equal(await rowCount(), before, "client-side validation records nothing");
+      const bytes = await pdf(`SYNTHETIC RENDERED ${label.toUpperCase()} SUBMISSION - NOT A LEGAL DOCUMENT`);
+      await fileInput.setInputFiles({ name: `rendered-${label}.pdf`, mimeType: "application/pdf", buffer: bytes });
+      await section.getByRole("button", { name: /^Submit document$/ }).click();
+      await section.getByText("Document submitted for review.").waitFor({ timeout: 60000 });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await historyList.waitFor({ timeout: 60000 });
+      assert.equal(await rowCount(), before + 1, "upload persists across reload");
+      const row = historyList.getByRole("listitem").filter({ hasText: `rendered-${label}.pdf` });
+      assert.ok(await row.getByText("Pending review").isVisible(), "new submission pending review");
+      const { data: persisted } = await admin.from("document_versions").select("id,file_hash,approval_status").eq("matter_id", referred[0].id).eq("file_name", `rendered-${label}.pdf`);
+      assert.equal(persisted.length, 1);
+      assert.equal(persisted[0].file_hash, createHash("sha256").update(bytes).digest("hex"), "rendered upload stores the exact bytes");
+      if (label === "mobile") {
+        assert.equal((await review(founderAdmin, "reject", persisted[0].id, persisted[0].file_hash, "Synthetic rendered correction request: rescan page two")).status(), 200);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await historyList.waitFor({ timeout: 60000 });
+        await section.getByRole("button", { name: "Submit corrected document" }).click();
+        const correctedRendered = await pdf("SYNTHETIC RENDERED CORRECTION - NOT A LEGAL DOCUMENT");
+        await section.getByLabel(/Corrected file/).setInputFiles({ name: "rendered-mobile-corrected.pdf", mimeType: "application/pdf", buffer: correctedRendered });
+        await section.getByRole("button", { name: "Submit correction" }).click();
+        await section.getByText("Corrected document submitted for review.").waitFor({ timeout: 60000 });
+        const { data: lineage } = await admin.from("document_versions").select("parent_version_id").eq("file_name", "rendered-mobile-corrected.pdf").single();
+        assert.equal(lineage.parent_version_id, persisted[0].id, "rendered correction carries lineage");
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.ok(overflow <= 1, `no horizontal scroll on mobile (${overflow}px)`);
+      }
+      rendered[label] = "PASS";
+    }
+    evidence.professionalDocumentsRendered = rendered;
+
     evidence.professionalStage = "handoff-link";
     const handoff = await post(professional, "/api/professional/handoff", { destination_country: "Italy", document_type: "Power of Attorney" });
     assert.equal(handoff.status(), 200, `handoff → ${handoff.status()}`);

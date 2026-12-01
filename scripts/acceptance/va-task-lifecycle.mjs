@@ -139,7 +139,7 @@ export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId
     evidence.vaTaskStage = "notifications";
     const workNotes = async () => {
       const { data, error } = await admin.from("notifications")
-        .select("recipient_email,status,delivery_status,error_classification,delivery_attempts,metadata,idempotency_key")
+        .select("recipient_email,status,delivery_status,error_classification,delivery_attempts,provider_message_id,metadata,idempotency_key")
         .eq("template_id", "va_task_lifecycle_v1").contains("metadata", { va_task_id: workId });
       assert.equal(error, null);
       return data;
@@ -157,13 +157,13 @@ export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId
     const reconciled = await founderAdmin.get(origin + "/api/cron/notification-reconcile", { headers: { authorization: `Bearer ${cronSecret}` }, maxRedirects: 0 });
     assert.equal(reconciled.status(), 200, "reconcile cron ran");
     const dispatched = await workNotes();
-    assert.ok(dispatched.every(n => n.delivery_attempts === 1 && n.status === "failed" && n.delivery_status === "failed" && n.error_classification === "configuration"),
-      "dispatcher re-authorized and claimed every row; with no provider key each is classified configuration-failed, never delivered");
+    assert.ok(dispatched.every(n => n.delivery_attempts === 1 && n.status === "sent" && n.provider_message_id && n.delivery_status === "provider_accepted"),
+      "dispatcher re-authorized and sent every row once to the synthetic provider; acceptance recorded, delivery not claimed");
     assert.equal((await founderAdmin.get(origin + "/api/cron/notification-reconcile", { headers: { authorization: "Bearer wrong" }, maxRedirects: 0 })).status(), 401, "cron requires its secret");
     evidence.vaNotifications = {
       queuedAtomically: queued.length, recipients: "assignee/assigner only, no self, no client",
-      dedupe: true, dispatch: "claimed once each; classified configuration (no provider key in disposable stack)",
-      delivered: 0, providerContacted: false,
+      dedupe: true, dispatch: "sent once each to the loopback synthetic provider; provider acceptance recorded, delivery unproven",
+      delivered: 0, providerContacted: "loopback synthetic provider only",
     };
 
     evidence.vaTaskStage = "reassignment";

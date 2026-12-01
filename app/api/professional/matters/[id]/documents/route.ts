@@ -99,6 +99,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let versionId: string;
   try {
     versionId = await persistUploadedVersion(admin, {
+      matterId: id, path: storagePath, bucket: "documents", bytes: new Uint8Array(bytes), mime: file.type, name: file.name.slice(0, 200),
       matterId: id, path: storagePath, bucket: "documents", bytes: new Uint8Array(bytes), mime: file.type, name: label,
       actor: context.userId, documentId: String(fileRow.id), parentId: replaces, source: "professional", professionalProfileId: context.profile.id,
     });

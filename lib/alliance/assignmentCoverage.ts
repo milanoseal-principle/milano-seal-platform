@@ -60,3 +60,9 @@ export function evaluateAssignmentCoverage(operator: CoverageOperator, matter: C
   }
   return { eligible: blockers.length === 0, blockers, executionState, coveredStates: covered };
 }
+
+/** Parses the assign_dispatch_request() refusal "OPERATOR_COVERAGE_REQUIRED:<a>,<b>" into blockers. */
+export function coverageRefusalFromError(message: unknown): string[] | null {
+  const match = /OPERATOR_COVERAGE_REQUIRED:([A-Z_,]+)/.exec(String(message ?? ""));
+  return match ? match[1].split(",").filter(Boolean) : null;
+}

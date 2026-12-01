@@ -115,10 +115,15 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const expired = await assign();
     assert.equal(expired.status(), 403);
     assert.deepEqual((await expired.json()).blockers, ["COMMISSION_EXPIRED"], "expired commission refuses assignment");
+    const reassignExpired = await post(founderAdmin, "/api/dispatch/reassign", { dispatch_id: dispatchId, operator_id: profileId, reason: "Synthetic reassignment probe" });
+    assert.equal(reassignExpired.status(), 403, "reassignment cannot bypass coverage");
+    const reassignBody = await reassignExpired.json();
+    assert.deepEqual([reassignBody.error, reassignBody.enforced_by, reassignBody.blockers], ["OPERATOR_COVERAGE_REQUIRED", "database", ["COMMISSION_EXPIRED"]],
+      "reassignment refused at the database authority boundary");
     assert.equal((await patchProfile(founderAdmin, { notary_commission_expires: "2030-01-01T00:00:00Z", secondary_states: ["GA"] })).status(), 200);
     const { count: stillNone } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("operator_id", profileId);
     assert.equal(stillNone, 0, "no assignment written by refused attempts");
-    evidence.allianceCoverage = "ENFORCED";
+    evidence.allianceCoverage = "ENFORCED_ROUTE_AND_DATABASE";
 
     evidence.allianceStage = "partner-assignment-lifecycle";
     const assigned = await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId }), "assign eligible partner");
@@ -216,6 +221,26 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const refreshed = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "partner jobs after completion");
     assert.ok(JSON.stringify(refreshed).includes(assignmentId), "completed assignment stays visible to its partner");
 
+    evidence.allianceStage = "partner-performance-records";
+    const { data: ownAssignments } = await admin.from("operator_assignments").select("assignment_status").eq("operator_id", profileId);
+    const managed = await json(await founderAdmin.get(origin + `/api/admin/operators/${profileId}/performance`, { maxRedirects: 0 }), "management performance");
+    const perf = managed.performance;
+    assert.equal(perf.assignments_total.value, ownAssignments.length, "performance counts persisted assignments");
+    assert.equal(perf.completed.value, ownAssignments.filter(a => a.assignment_status === "completed").length);
+    assert.equal(perf.completed.status, "ACTUAL");
+    assert.deepEqual([perf.escalations.value, perf.corrections_requested.value, perf.corrections_answered.value, perf.evidence_submissions.value], [1, 1, 1, 1],
+      "event figures match the persisted history");
+    assert.equal(perf.median_completion_hours.status, "ACTUAL");
+    const coordinatorView = await json(await operator.get(origin + `/api/admin/operators/${profileId}/performance`, { maxRedirects: 0 }), "coordinator performance view");
+    assert.deepEqual(coordinatorView.performance, perf, "management views agree");
+    const ownPerf = await json(await partner.get(origin + "/api/alliance/me/performance", { maxRedirects: 0 }), "partner own performance");
+    assert.deepEqual(ownPerf.performance, perf, "partner sees its own records");
+    const partnerProbe = await partner.get(origin + `/api/admin/operators/${profileId}/performance`, { maxRedirects: 0 });
+    assert.ok([302, 303, 307, 401, 403].includes(partnerProbe.status()), `partner denied management performance (${partnerProbe.status()})`);
+    const otherPerf = await other.get(origin + "/api/alliance/me/performance", { maxRedirects: 0 });
+    const otherOwn = otherPerf.status() === 200 ? (await otherPerf.json()).performance : null;
+    assert.ok(otherOwn === null || (otherOwn.escalations.value === 0 && otherOwn.completed.value === 0), `other partner sees none of this partner's records (${otherPerf.status()})`);
+
     evidence.allianceStage = "credential-verification-authority";
     const coordinatorVerify = await partner.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true } });
     assert.equal(coordinatorVerify.status(), 403, "partner cannot verify credentials");
@@ -239,6 +264,109 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal((await post(partner, "/api/dispatch/escalate", { dispatch_id: third.dispatch.id, reason: "x" })).status(), 403, "partner cannot escalate");
     const escalated = await json(await post(founderAdmin, "/api/dispatch/escalate", { dispatch_id: third.dispatch.id, reason: "Synthetic: no qualified partner accepted" }), "escalate");
     assert.equal(escalated.dispatch?.status ?? escalated.status, "escalated");
+
+    evidence.allianceStage = "rendered-partner-operations";
+    // Private buckets as configured on hosted projects (each stage provisions its own, idempotently).
+    for (const bucket of ["documents", "deal-documents"]) {
+      const created = await admin.storage.createBucket(bucket, { public: false });
+      assert.ok(!created.error || /exist/i.test(created.error.message), `bucket ${bucket}`);
+    }
+    const fourth = await json(await post(founderAdmin, "/api/dispatch/request", { matter_id: matterId, requested_service: "execution" },
+      { "idempotency-key": randomUUID() }), "rendered dispatch request");
+    const renderedAssignment = (await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: fourth.dispatch.id, operator_id: profileId }), "assign rendered")).dispatch.assignment_id;
+    const renderedEvents = async () => (await admin.from("operator_assignment_events").select("event_type,evidence_file_id").eq("assignment_id", renderedAssignment).order("created_at")).data;
+    const partnerLogin = credentials.get("alliance-partner");
+    const renderedEvidence = {};
+    let renderedPage = null;
+    try {
+    for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+      const context = await browser.newContext({ viewport });
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      renderedPage = page;
+      await page.goto(origin + `/alliance/jobs/${renderedAssignment}`, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const panel = page.getByRole("region", { name: "Assignment reporting" });
+      if (label === "desktop") {
+        await page.getByRole("button", { name: "Accept" }).click({ timeout: 60000 });
+        await panel.waitFor({ timeout: 60000 });
+        await panel.getByRole("button", { name: "Report progress" }).click();
+        await panel.getByText("Add a short note before submitting.").waitFor({ timeout: 15000 });
+        await panel.getByLabel("Note").fill("Rendered: signer confirmed for Thursday");
+        await panel.getByRole("button", { name: "Report progress" }).click();
+        await panel.getByText("Progress update recorded.").waitFor({ timeout: 30000 });
+        const evidenceBytes = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+        await panel.getByLabel(/Evidence file/).setInputFiles({ name: "rendered-journal.pdf", mimeType: "application/pdf", buffer: evidenceBytes });
+        await panel.getByLabel("Note").fill("Rendered: executed journal page");
+        await panel.getByRole("button", { name: "Submit evidence" }).click();
+        await panel.getByText(/Evidence submitted recorded\.|could not be read/).waitFor({ timeout: 60000 });
+        assert.ok(await panel.getByText("Evidence submitted recorded.").isVisible(), "rendered evidence upload accepted");
+        const { data: evidenceFile } = await admin.from("files").select("id,deal_id,category,storage_path").eq("category", "alliance-evidence").eq("deal_id", matterId).order("created_at", { ascending: false }).limit(1).single();
+        assert.ok(evidenceFile.storage_path.startsWith(`${matterId}/alliance/${profileId}/`), "evidence stored privately under the assignment's Matter");
+        assert.notEqual((await fetch(admin.storage.from("documents").getPublicUrl(evidenceFile.storage_path).data.publicUrl)).status, 200, "evidence has no public URL");
+        await panel.getByLabel("Note").fill("Rendered: signer requests an interpreter; need operations");
+        await panel.getByRole("button", { name: "Escalate to operations" }).click();
+        await panel.getByText("Escalated to operations recorded.").waitFor({ timeout: 30000 });
+        assert.equal((await post(founderAdmin, `/api/dispatch/assignments/${renderedAssignment}/review`, { action: "request_correction", note: "Rendered: journal page cropped; rescan" })).status(), 201);
+      } else {
+        await panel.getByText("Operations requested a correction.", { exact: false }).waitFor({ timeout: 60000 });
+        await panel.getByLabel("Note").fill("Rendered: rescanned full journal page");
+        await panel.getByRole("button", { name: "Answer correction" }).click();
+        await panel.getByText("Correction response recorded.").waitFor({ timeout: 30000 });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.ok(overflow <= 1, `no horizontal scroll on mobile (${overflow}px)`);
+      }
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const historyList = panel.getByRole("list", { name: "Reporting history" });
+      await historyList.waitFor({ timeout: 60000 });
+      renderedEvidence[label] = await historyList.getByRole("listitem").count();
+    }
+    } catch (error) {
+      evidence.allianceRenderedFailure = renderedPage
+        ? { url: renderedPage.url(), text: (await renderedPage.innerText("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 1500) }
+        : null;
+      throw error;
+    }
+    const persistedRendered = await renderedEvents();
+    assert.deepEqual(persistedRendered.map(e => e.event_type), ["PROGRESS", "EVIDENCE", "ESCALATION", "CORRECTION_REQUESTED", "CORRECTION_RESPONSE"], "rendered actions persisted in order");
+    assert.ok(persistedRendered[1].evidence_file_id, "rendered evidence linked to the canonical file row");
+    assert.deepEqual(renderedEvidence, { desktop: 4, mobile: 5 }, "history reloads from persisted records");
+    const { count: renderedAccepted } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("id", renderedAssignment).eq("assignment_status", "accepted");
+    assert.equal(renderedAccepted, 1, "rendered accept persisted");
+    {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      renderedPage = page;
+      await page.goto(origin + "/alliance/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
+      const contact = page.getByRole("region", { name: "Contact details" });
+      await contact.waitFor({ timeout: 60000 });
+      const { data: beforeProfile } = await admin.from("operator_profiles").select("state,secondary_states,notary_commission_expires,onboarding_status").eq("id", profileId).single();
+      await contact.getByLabel("Region").fill("Tampa Bay");
+      await contact.getByRole("button", { name: "Save contact details" }).click();
+      await contact.getByText("Contact details saved.").waitFor({ timeout: 30000 });
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await contact.waitFor({ timeout: 60000 });
+      assert.equal(await contact.getByLabel("Region").inputValue(), "Tampa Bay", "rendered contact change persists across reload");
+      const { data: afterProfile } = await admin.from("operator_profiles").select("state,secondary_states,notary_commission_expires,onboarding_status,region").eq("id", profileId).single();
+      const { region, ...verificationAfter } = afterProfile;
+      assert.equal(region, "Tampa Bay");
+      assert.deepEqual(verificationAfter, beforeProfile, "self-service cannot alter territory, commission or standing");
+      const { data: regionLog } = await admin.from("operator_profile_changes").select("field,new_value").eq("operator_id", profileId).eq("field", "region");
+      assert.deepEqual(regionLog.map(r => r.new_value), ["Tampa Bay"], "rendered change logged once");
+      const coverageSection = page.getByRole("region", { name: "Coverage and credentials" });
+      assert.match(await coverageSection.innerText(), /Licensed territory[\s\S]*(FL|Florida)/, "coverage shown read-only");
+      assert.equal(await coverageSection.getByRole("textbox").count(), 0, "no editable verification fields");
+      const performanceSection = page.getByRole("region", { name: "Assignment performance" });
+      assert.match(await performanceSection.innerText(), /Assignments\s*\d+/, "partner sees its own ACTUAL assignment count");
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, `profile has no horizontal scroll on mobile (${overflow}px)`);
+    }
+    const evidenceProbe = await other.post(origin + `/api/alliance/jobs/${renderedAssignment}/evidence`, { headers: { origin }, maxRedirects: 0,
+      multipart: { kind: "evidence", note: "not mine", file: { name: "x.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") } } });
+    assert.equal(evidenceProbe.status(), 404, "other partner cannot upload evidence to this assignment");
+    evidence.allianceRendered = { desktop: "accept, progress (with empty-note validation), evidence upload, escalation", mobile: "correction banner, correction response, profile contact maintenance, read-only coverage, own performance, no horizontal scroll", reload: "PASS" };
     evidence.allianceStage = "suspension";
     assert.equal((await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { onboarding_status: "suspended" } })).status(), 200);
     const suspendedAccept = await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" });
@@ -292,7 +420,8 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
         "accept → start → complete via API", "open correction blocks completion", "completion replay rejected", "completed assignment visible"],
       operatorReview: ["request correction", "acknowledge", "partner cannot review"],
       notifications: `${allianceNotes.length} queued to partner/assigner only, pending (not delivered)`,
-      activity: "5 canonical-UUID activity rows",
+      activity: "6 canonical-UUID activity rows",
+      performance: "ACTUAL counts from persisted assignments/events; management and own-partner views agree; partner denied management view; other partner isolated",
       credentialVerification: "admin-level only (partner and execution coordinator denied)",
       suspension: "suspended partner cannot accept; eligibility re-evaluated with blocker",
       commissionVerification: "public application; partner denied; invalid status rejected; admin review persisted",

@@ -48,6 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
+752 source files (411 pages and 341 handlers).
 749 source files (411 pages and 338 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
@@ -108,6 +109,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/admin/operators/[id]/approve` | API | POST | `app/api/admin/operators/[id]/approve/route.ts` | L1 |
 | `/api/admin/operators/[id]/compliance` | API | POST | `app/api/admin/operators/[id]/compliance/route.ts` | L1 |
 | `/api/admin/operators/[id]/eligibility` | API | POST | `app/api/admin/operators/[id]/eligibility/route.ts` | L1 |
+| `/api/admin/operators/[id]/performance` | API | GET | `app/api/admin/operators/[id]/performance/route.ts` | L1 |
 | `/api/admin/operators/[id]` | API | GET, PATCH | `app/api/admin/operators/[id]/route.ts` | L1 |
 | `/api/admin/operators/accounts/[id]/binding` | API | POST | `app/api/admin/operators/accounts/[id]/binding/route.ts` | L1 |
 | `/api/admin/operators/accounts/[id]/referral-code` | API | POST | `app/api/admin/operators/accounts/[id]/referral-code/route.ts` | L1 |
@@ -149,8 +151,10 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/alliance/documents` | API | GET | `app/api/alliance/documents/route.ts` | L1 |
 | `/api/alliance/intake-links` | API | GET, POST | `app/api/alliance/intake-links/route.ts` | L1 |
 | `/api/alliance/jobs/[id]/action` | API | POST | `app/api/alliance/jobs/[id]/action/route.ts` | L1 |
-| `/api/alliance/jobs/[id]/report` | API | GET, POST | `app/api/alliance/jobs/[id]/report/route.ts` | L1 |
+| `/api/alliance/jobs/[id]/evidence` | API | POST | `app/api/alliance/jobs/[id]/evidence/route.ts` | L0 |
+| `/api/alliance/jobs/[id]/report` | API | GET, POST | `app/api/alliance/jobs/[id]/report/route.ts` | L0 |
 | `/api/alliance/jobs` | API | GET | `app/api/alliance/jobs/route.ts` | L1 |
+| `/api/alliance/me/performance` | API | GET | `app/api/alliance/me/performance/route.ts` | L1 |
 | `/api/alliance/me/profile` | API | GET, PATCH | `app/api/alliance/me/profile/route.ts` | L1 |
 | `/api/alliance/messages` | API | GET, POST | `app/api/alliance/messages/route.ts` | L1 |
 | `/api/alliance/operator/availability` | API | GET, POST | `app/api/alliance/operator/availability/route.ts` | L1 |

@@ -4,7 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { ArrowLeft, Upload, CheckCircle2, AlertCircle, MapPin, FileText, Clock } from "lucide-react";
+import { AssignmentReportingPanel } from "@/components/alliance/AssignmentReportingPanel";
+import { ArrowLeft, CheckCircle2, AlertCircle, MapPin, FileText, Clock } from "lucide-react";
 
 interface AssignmentDetail {
   assignment_id: string;
@@ -77,10 +78,9 @@ export default function AllianceJobDetailPage() {
         router.push("/alliance/jobs");
         return;
       }
-      // Refresh local state from API response
-      setAssignment((prev) =>
-        prev ? { ...prev, assignment_status: data.assignment?.assignment_status ?? prev.assignment_status } : prev,
-      );
+      // Reload the persisted assignment (the action route answers with the dispatch record, not
+      // the assignment), so the page always reflects canonical state.
+      await fetchAssignment();
     } catch {
       setActionError("Network error. Please try again.");
     } finally {
@@ -256,18 +256,13 @@ export default function AllianceJobDetailPage() {
           {(isAccepted || isInProgress) && (
             <div className="ap-card">
               <div className="ap-card-header">
-                <h3 className="ap-card-title">Completion Upload</h3>
+                <h3 className="ap-card-title">Completion</h3>
               </div>
               <div className="ap-card-body">
-                <div className="border-2 border-dashed border-gray-200 rounded-lg p-8 text-center mb-4">
-                  <Upload size={24} className="mx-auto mb-2 text-gray-300" />
-                  <div className="text-sm text-gray-500 mb-1">
-                    Upload executed document files
-                  </div>
-                  <div className="text-xs text-gray-400">
-                    PDF, PNG, JPG — Max 25 MB — Secure upload active on account approval
-                  </div>
-                </div>
+                <p className="text-sm text-gray-600 mb-4">
+                  Submit evidence and answer any correction in Reporting &amp; evidence below, then signal completion.
+                  Completion is refused while a correction is open.
+                </p>
                 <button
                   onClick={() => performAction("complete")}
                   disabled={actionPending}
@@ -278,6 +273,10 @@ export default function AllianceJobDetailPage() {
                 </button>
               </div>
             </div>
+          )}
+
+          {(isAccepted || isInProgress || isCompleted) && (
+            <AssignmentReportingPanel assignmentId={assignmentId} active={isAccepted || isInProgress} />
           )}
 
           {/* Completed state */}
