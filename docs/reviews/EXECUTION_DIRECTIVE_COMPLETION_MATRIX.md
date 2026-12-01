@@ -169,3 +169,16 @@ The working branch was aligned with `main` after #604–#606 (tree equal to `mai
 Fixed in this pass: Alliance management performance view (new); professional notices never dispatched (now canonical with send-time re-authorization); account-governance Role select named by its wrapping label (accessible name absorbed the selected option, so `main`'s own acceptance could not pass); `main`'s account-governance stage waited on an ambiguous heading (the shell top bar renders a second h1 — a shell-wide accessibility issue left for review).
 
 Not verifiable from this environment: hosted CI (GitHub Actions jobs are not started — "account is locked due to a billing issue"); Vercel build logs (no Vercel access); Supabase Preview ("Remote migration versions not found in local migrations directory" — hosted history must be reconciled); hosted privileges for migration 188's writes to `auth.users`; production Wise, RON and Tiffany evidence (no production access, and production access is not authorized).
+
+## Exact-SHA evidence — `cdc2945a6dd17bb946080ab69422a48115db5990` (PR #607)
+
+| Check | Result |
+|---|---|
+| Full disposable acceptance (fresh production build, all stages; first attempt lost to a Docker daemon failure before tests, rerun on the same SHA) | PASS 9/9; checkout closed; exposure sweep clean |
+| Uncertain provider send | response lost after acceptance → `unknown`, not retried by the dispatcher, recovered from the signed provider event via the provider record (tag + recipient), exactly one provider send |
+| Lifecycle notification completion (after every corridor) | 7 Matters, 23 notices, 0 unsent, 0 mapped state events without a notice; events observed: intake_received, review_started, quote_ready, payment_instructions_sent, payment_observed, payment_cleared, execution_scheduled, execution_started, authentication_processing, release_ready. Courier (`shipped`, `delivered`) and closure (`completed`) states are not reached in production mode because checkout is closed (the Italy production segment stops at final financial clearance); they are covered only in the development commercial configuration. |
+| Regression | 1834/1835 — only the intentional fail-closed `/api/intake` review |
+| ESLint / TypeScript | clean / clean |
+| P23, migration replay, pinned hashes | unchanged database source since `2ebdcd76` (41/41, 188, 41/41) |
+
+Release-pipeline diagnosis (read-only): the Vercel merge gate (`scripts/run-vercel-merge-gate.mjs`, run before `npm run build`) fails at `npm test` on the intentional intake review, reproduced locally; on Vercel the salvage validator also compares against the last deployed SHA, which predates migrations 186–188. GitHub Actions jobs do not start (billing lock). Ruleset 21671475 is active but its branch condition `include` list is empty, so it protects no branch and `main` reports unprotected.
