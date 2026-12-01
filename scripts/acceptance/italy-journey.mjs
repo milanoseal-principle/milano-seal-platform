@@ -320,6 +320,14 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     assert.equal(finalRow.metadata?.submission_reference, `translation:${opened.job_id}`, "translation associated with the final packet");
     run.translationReleasePolicy = "TRANSLATION_DERIVED_FINAL_PACKET_NOT_RELEASABLE_PENDING_APPROVAL";
     step("final-financial-clearance");
+    if (appMode === "production") {
+      // Without client quote acceptance (approved checkout, closed in production builds) the final
+      // balance cannot be issued, so release cannot be reached here; assert the control and stop.
+      const refused = await pay({ paymentType: "final_balance" });
+      assert.equal(refused.status(), 409, `final balance refused while checkout is closed (got ${refused.status()})`);
+      run.result = "PRODUCTION_SEGMENT_PASS_FINAL_BALANCE_REQUIRES_APPROVED_CHECKOUT";
+      return;
+    }
     const balanceInstruction = await json(await pay({ paymentType: "final_balance" }), "final balance instruction");
     const finalEvidence = { matterId, paymentReference: balanceInstruction.reference, providerResourceId: randomUUID(), currency: balanceInstruction.currency,
       grossAmount: balanceInstruction.amount, netAmount: balanceInstruction.amount, feeAmount: 0, evidenceLocator: "acceptance:synthetic-italy-final-balance",
