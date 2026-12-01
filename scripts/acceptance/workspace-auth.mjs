@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
+import { exerciseAccountGovernance } from "./account-governance.mjs";
 import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
 import { exerciseRevokedAccountDenial } from "./revoked-account-denial.mjs";
 import { exerciseAllianceOperations } from "./alliance-operations.mjs";
@@ -356,6 +357,12 @@ try {
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   accountIds.set("release-founder", releaseUser.data.user.id);
+  if (credentials.has("administrator") && runs("account-governance")) {
+    stage = "account-governance";
+    await exerciseAccountGovernance({
+      browser, origin: appOrigin, apiOrigin: dbOrigin.origin, admin, credentials, accountIds, evidence, users,
+    });
+  }
   // The development commercial stage asserts global founder-portfolio totals for its own Matter,
   // so it runs before corridor stages add their own accepted obligations and collections.
   if (appMode !== "production" && runs("commercial-checkout")) {

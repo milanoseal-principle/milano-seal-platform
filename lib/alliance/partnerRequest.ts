@@ -5,7 +5,7 @@ import { resolveServerRole } from "@/lib/auth/server-role";
 import { resolveAlliancePartner, ALLIANCE_ACCOUNT_ROLES } from "@/lib/alliance/partnerContext";
 
 /** Signed-in Alliance partner bound to an operator profile, or the refusal response. */
-export async function allianceReportContext() {
+export async function requireAllianceAssignmentAccess() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: NextResponse.json({ error: "UNAUTHENTICATED" }, { status: 401 }) } as const;
