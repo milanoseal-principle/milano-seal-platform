@@ -264,6 +264,65 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal((await post(partner, "/api/dispatch/escalate", { dispatch_id: third.dispatch.id, reason: "x" })).status(), 403, "partner cannot escalate");
     const escalated = await json(await post(founderAdmin, "/api/dispatch/escalate", { dispatch_id: third.dispatch.id, reason: "Synthetic: no qualified partner accepted" }), "escalate");
     assert.equal(escalated.dispatch?.status ?? escalated.status, "escalated");
+
+    evidence.allianceStage = "rendered-partner-operations";
+    const fourth = await json(await post(founderAdmin, "/api/dispatch/request", { matter_id: matterId, requested_service: "execution" },
+      { "idempotency-key": randomUUID() }), "rendered dispatch request");
+    const renderedAssignment = (await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: fourth.dispatch.id, operator_id: profileId }), "assign rendered")).dispatch.assignment_id;
+    const renderedEvents = async () => (await admin.from("operator_assignment_events").select("event_type,evidence_file_id").eq("assignment_id", renderedAssignment).order("created_at")).data;
+    const partnerLogin = credentials.get("alliance-partner");
+    const renderedEvidence = {};
+    for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
+      const context = await browser.newContext({ viewport });
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      await page.goto(origin + `/alliance/jobs/${renderedAssignment}`, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const panel = page.getByRole("region", { name: "Assignment reporting" });
+      if (label === "desktop") {
+        await page.getByRole("button", { name: "Accept" }).click({ timeout: 60000 });
+        await panel.waitFor({ timeout: 60000 });
+        await panel.getByRole("button", { name: "Report progress" }).click();
+        await panel.getByText("Add a short note before submitting.").waitFor({ timeout: 15000 });
+        await panel.getByLabel("Note").fill("Rendered: signer confirmed for Thursday");
+        await panel.getByRole("button", { name: "Report progress" }).click();
+        await panel.getByText("Progress update recorded.").waitFor({ timeout: 30000 });
+        const evidenceBytes = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+        await panel.getByLabel(/Evidence file/).setInputFiles({ name: "rendered-journal.pdf", mimeType: "application/pdf", buffer: evidenceBytes });
+        await panel.getByLabel("Note").fill("Rendered: executed journal page");
+        await panel.getByRole("button", { name: "Submit evidence" }).click();
+        await panel.getByText(/Evidence submitted recorded\.|could not be read/).waitFor({ timeout: 60000 });
+        assert.ok(await panel.getByText("Evidence submitted recorded.").isVisible(), "rendered evidence upload accepted");
+        const { data: evidenceFile } = await admin.from("files").select("id,deal_id,category,storage_path").eq("category", "alliance-evidence").eq("deal_id", matterId).order("created_at", { ascending: false }).limit(1).single();
+        assert.ok(evidenceFile.storage_path.startsWith(`${matterId}/alliance/${profileId}/`), "evidence stored privately under the assignment's Matter");
+        assert.notEqual((await fetch(admin.storage.from("documents").getPublicUrl(evidenceFile.storage_path).data.publicUrl)).status, 200, "evidence has no public URL");
+        await panel.getByLabel("Note").fill("Rendered: signer requests an interpreter; need operations");
+        await panel.getByRole("button", { name: "Escalate to operations" }).click();
+        await panel.getByText("Escalated to operations recorded.").waitFor({ timeout: 30000 });
+        assert.equal((await post(founderAdmin, `/api/dispatch/assignments/${renderedAssignment}/review`, { action: "request_correction", note: "Rendered: journal page cropped; rescan" })).status(), 201);
+      } else {
+        await panel.getByText("Operations requested a correction.", { exact: false }).waitFor({ timeout: 60000 });
+        await panel.getByLabel("Note").fill("Rendered: rescanned full journal page");
+        await panel.getByRole("button", { name: "Answer correction" }).click();
+        await panel.getByText("Correction response recorded.").waitFor({ timeout: 30000 });
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        assert.ok(overflow <= 1, `no horizontal scroll on mobile (${overflow}px)`);
+      }
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const historyList = panel.getByRole("list", { name: "Reporting history" });
+      await historyList.waitFor({ timeout: 60000 });
+      renderedEvidence[label] = await historyList.getByRole("listitem").count();
+    }
+    const persistedRendered = await renderedEvents();
+    assert.deepEqual(persistedRendered.map(e => e.event_type), ["PROGRESS", "EVIDENCE", "ESCALATION", "CORRECTION_REQUESTED", "CORRECTION_RESPONSE"], "rendered actions persisted in order");
+    assert.ok(persistedRendered[1].evidence_file_id, "rendered evidence linked to the canonical file row");
+    assert.deepEqual(renderedEvidence, { desktop: 4, mobile: 5 }, "history reloads from persisted records");
+    const { count: renderedAccepted } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("id", renderedAssignment).eq("assignment_status", "accepted");
+    assert.equal(renderedAccepted, 1, "rendered accept persisted");
+    const evidenceProbe = await other.post(origin + `/api/alliance/jobs/${renderedAssignment}/evidence`, { headers: { origin }, maxRedirects: 0,
+      multipart: { kind: "evidence", note: "not mine", file: { name: "x.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") } } });
+    assert.equal(evidenceProbe.status(), 404, "other partner cannot upload evidence to this assignment");
+    evidence.allianceRendered = { desktop: "accept, progress (with empty-note validation), evidence upload, escalation", mobile: "correction banner, correction response, no horizontal scroll", reload: "PASS" };
     evidence.allianceStage = "suspension";
     assert.equal((await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { onboarding_status: "suspended" } })).status(), 200);
     const suspendedAccept = await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" });
