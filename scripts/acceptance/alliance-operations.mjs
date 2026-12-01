@@ -189,7 +189,7 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal((await reviewAssignment(founderAdmin, { action: "acknowledge", note: "Evidence accepted" })).status(), 201);
     const history = await json(await partner.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 }), "partner history");
     assert.deepEqual(history.events.map(e => `${e.actor_type}:${e.event_type}`), [
-      "partner:PROGRESS", "partner:EVIDENCE", "operator:CORRECTION_REQUESTED", "partner:CORRECTION_RESPONSE", "operator:REVIEWED",
+      "partner:PROGRESS", "partner:EVIDENCE", "partner:ESCALATION", "operator:CORRECTION_REQUESTED", "partner:CORRECTION_RESPONSE", "operator:REVIEWED",
     ], "reporting history persists and reloads");
     assert.equal(history.assignment.correction_open, false);
     assert.equal((await other.get(origin + `/api/alliance/jobs/${assignmentId}/report`, { maxRedirects: 0 })).status(), 404, "other partner cannot read history");
@@ -208,11 +208,11 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const { data: allianceNotes } = await admin.from("notifications").select("recipient_email,status,delivery_status,metadata")
       .eq("template_id", "alliance_assignment_v1").contains("metadata", { assignment_id: assignmentId });
     assert.deepEqual(allianceNotes.map(n => `${n.metadata.event}->${n.recipient_email === partnerEmail ? "partner" : n.recipient_email === assignerEmail ? "assigner" : "other"}`).sort(), [
-      "CORRECTION_REQUESTED->partner", "CORRECTION_RESPONSE->assigner", "EVIDENCE->assigner", "PROGRESS->assigner", "REVIEWED->partner",
+      "CORRECTION_REQUESTED->partner", "CORRECTION_RESPONSE->assigner", "ESCALATION->assigner", "EVIDENCE->assigner", "PROGRESS->assigner", "REVIEWED->partner",
     ].sort());
     assert.ok(allianceNotes.every(n => n.status === "pending" && n.delivery_status === "pending"), "queued, not delivered");
     const { data: activity } = await admin.from("activity_logs").select("action,deal_id").eq("deal_id", matterId).like("action", "alliance_assignment_%");
-    assert.equal(activity.length, 5, "every report and review correlates to the canonical Matter UUID");
+    assert.equal(activity.length, 6, "every report, escalation and review correlates to the canonical Matter UUID");
     const refreshed = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "partner jobs after completion");
     assert.ok(JSON.stringify(refreshed).includes(assignmentId), "completed assignment stays visible to its partner");
 
