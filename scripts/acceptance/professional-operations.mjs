@@ -155,6 +155,10 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
       authorityDenied: ["operator-quote", "release", "operator-matter-status", "financial-review"],
       result: "PASS",
     };
+  } catch (error) {
+    // Stage-authored assertion labels and status codes only.
+    if (error?.code === "ERR_ASSERTION") evidence.professionalFailure = String(error.message).split("\n")[0].slice(0, 300);
+    throw error;
   } finally {
     await Promise.allSettled(contexts.map(context => context.close()));
   }

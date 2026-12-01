@@ -9,7 +9,7 @@ import { logActivity } from "@/lib/activity";
 
 export const runtime = "nodejs";
 
-const KINDS = new Set(["progress", "evidence", "correction_response"]);
+const KINDS = new Set(["progress", "evidence", "correction_response", "escalation"]);
 
 async function partnerProfile() {
   const supabase = await createClient();
