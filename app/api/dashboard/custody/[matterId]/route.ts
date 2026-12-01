@@ -43,7 +43,10 @@ export async function POST(request:Request,{params}:{params:Promise<{matterId:st
   if(request.headers.get('origin')!==new URL(request.url).origin||request.headers.get('sec-fetch-site')==='cross-site')throw new GovernanceHTTPError('SAME_ORIGIN_REQUIRED',403);
   const admin=createAdminClient();const matter=await admin.from('deals').select('id,execution_truth,payment_status,payment_confirmed,payment_settlement_status,amount_due,amount_paid').eq('id',matterId).maybeSingle();if(matter.error||!matter.data)throw new GovernanceHTTPError('MATTER_NOT_FOUND',404);
   if(request.headers.get('content-type')?.startsWith('application/json')){
-   const input=z.object({action:z.literal('approve'),version_id:z.string().uuid(),expected_sha256:z.string().regex(/^[a-f0-9]{64}$/),reason:z.string().trim().min(20).max(1000)}).strict().parse(await request.json());
+   const input=z.object({action:z.enum(['approve','reject']),version_id:z.string().uuid(),expected_sha256:z.string().regex(/^[a-f0-9]{64}$/),reason:z.string().trim().min(20).max(1000)}).strict().parse(await request.json());
+   // Rejection (operator governance authority) records an unusable pending submission without
+   // releasing anything; approval stays founder-only.
+   if(input.action==='reject'){const {version}=await versionBytes(admin,matterId,input.version_id);if(version.file_hash!==input.expected_sha256)throw new GovernanceHTTPError('VERSION_CHANGED',409);const result=await admin.rpc('reject_document_version',{p_actor:actor.id,p_version:version.id,p_expected_hash:input.expected_sha256,p_reason:input.reason});if(result.error){if(result.error.code==='42501')throw new GovernanceHTTPError('REVIEW_AUTHORITY_REQUIRED',403);throw new GovernanceHTTPError('VERSION_REVIEW_NOT_CONFIRMED',409);}return {ok:true,decision:'rejected'};}
    if(!actor.founder)throw new GovernanceHTTPError('FOUNDER_REVIEW_REQUIRED',403);
    const {version}=await versionBytes(admin,matterId,input.version_id);if(version.file_hash!==input.expected_sha256)throw new GovernanceHTTPError('VERSION_CHANGED',409);
    const result=await admin.rpc('approve_document_version',{p_actor:actor.id,p_version:version.id,p_expected_hash:input.expected_sha256,p_reason:input.reason});if(result.error)throw Error('VERSION_REVIEW_NOT_CONFIRMED');return {ok:true};
