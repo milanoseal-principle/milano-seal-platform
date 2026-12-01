@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { requireVAAccess } from "@/lib/vaAuth";
+import { requireVAAccess, isVASupervisorRole } from "@/lib/vaAuth";
 import { VATaskQueue } from "@/components/va/VATaskQueue";
 import { VALiveEventStream } from "@/components/va/VALiveEventStream";
 import { VAExecutionPipeline } from "@/components/va/VAExecutionPipeline";
@@ -38,7 +38,7 @@ export default async function VADashboardPage() {
         <div className="sr-only">{vaDashboardModules.join(",")}</div>
       </div>
 
-      <VADailyCompletionTracker />
+      <VADailyCompletionTracker supervisor={isVASupervisorRole(role)} />
       <VAExecutionPipeline />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

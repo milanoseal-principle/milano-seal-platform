@@ -178,6 +178,29 @@ export async function exerciseVaTaskLifecycle({ browser, origin, admin, matterId
     assert.equal((await task(moveId)).assigned_to, otherVa.data.user.id);
     assert.equal((await post(va, `/api/va/tasks/${moveId}/work`, { action: "accept" })).status(), 403, "previous assignee lost access");
 
+    evidence.vaTaskStage = "supervision-report";
+    const ownReportResponse = await va.get(origin + "/api/va/tasks", { maxRedirects: 0 });
+    assert.equal(ownReportResponse.status(), 200);
+    const ownReport = await ownReportResponse.json();
+    assert.ok(!ownReport.tasks.some(row => row.id === taskId || row.id === workId || row.id === moveId), "closed or reassigned tasks excluded");
+    const todayStart = new Date(ownReport.completion_date_utc + "T00:00:00.000Z");
+    const todayEnd = new Date(todayStart);
+    todayEnd.setUTCDate(todayEnd.getUTCDate() + 1);
+    const ownCompletion = await admin.from("va_tasks").select("id", { count: "exact", head: true })
+      .eq("assigned_to", vaId).eq("status", "completed")
+      .gte("completed_at", todayStart.toISOString()).lt("completed_at", todayEnd.toISOString());
+    assert.equal(ownCompletion.error, null);
+    assert.equal(ownReport.completed_today, ownCompletion.count, "daily count agrees with ledger");
+    assert.equal((await va.get(origin + "/api/va/tasks?scope=supervision", { maxRedirects: 0 })).status(), 403, "VA cannot see global aggregates");
+    assert.ok([401, 403].includes((await client.get(origin + "/api/va/tasks?scope=supervision", { maxRedirects: 0 })).status()), "client cannot see VA supervision");
+    const managerReportResponse = await vaManager.get(origin + "/api/va/tasks?scope=supervision", { maxRedirects: 0 });
+    assert.equal(managerReportResponse.status(), 200);
+    const managerReport = await managerReportResponse.json();
+    assert.equal(managerReport.report.stagnation_hours, 48);
+    assert.ok(Number.isInteger(managerReport.report.pending) && managerReport.report.pending >= 1);
+    assert.equal(managerReport.tasks, undefined, "supervision returns aggregate counts only");
+    evidence.vaSupervisionReport = { ownCompletionMatchesLedger: true, workerDenied: true, clientDenied: true, aggregateOnly: true };
+
     evidence.vaTaskStage = "va-authority-denial";
     const protectedActions = [
       ["statutory-evidence", `/api/dashboard/ron/sessions/${randomUUID()}/statutory-evidence`, {}],

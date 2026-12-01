@@ -143,3 +143,10 @@ and every international, notification, intelligence, hosted, deployment and live
 | it2–it4 | `e381f4ef`+ | production | FAIL → fixed → PASS | exposure sweep passes; identifier view read superseded locks; Italy 6/6 |
 
 The original `full-d8r` evidence was later recovered from the originating session (PASS on a reused build, recorded above). The clean production-mode run on the exact published SHA with a fresh build is the certification evidence.
+
+
+### VA supervision reporting — implementation increment (acceptance pending)
+
+- Corrected worker daily completion totals: independent exact count of the authenticated worker's completed task ledger records, UTC day, not the active queue. Cancelled and completed tasks remain excluded from active work.
+- Supervisor-only aggregate workload, review, escalation, overdue and 48-hour inactivity indicators using the existing task ledger; no new schema or worker-level data disclosure. The 48-hour indicator is advisory, not an approved SLA or automatic escalation.
+- Six isolated mocked-query handler tests passed; tracker transpile check passed. Real authenticated acceptance assertions extended, but full build, route inventory verification and browser/database acceptance remain pending. No production mutations. No certification upgrade.
