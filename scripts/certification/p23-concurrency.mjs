@@ -471,6 +471,21 @@ async function main(){
     await assert.rejects(assignOn(db,g),/COMMISSION_EXPIRED/,'later assignments see the expiry');return {serialized:true};
    }finally{await a.end().catch(()=>{});await b.end().catch(()=>{});}});
 
+  // Account governance (migration 188), run last because it demotes the harness founder: two
+  // founders demoting each other at once must leave exactly one active founder.
+  await scenario('ACCOUNT_MUTUAL_FOUNDER_DEMOTION',['ACCOUNT-GOVERNANCE'],'two founders demote each other concurrently; one founder must remain',async()=>{
+   const founder=async()=>{const id=randomUUID();await db.query("insert into auth.users(id,email,raw_app_meta_data) values($1,$2,'{\"role\":\"founder_admin\"}')",[id,'p23-founder-'+id.slice(0,8)+'@example.invalid']);return id;};
+   const a=await founder(),b=await founder();
+   await db.query("select govern_account($1,$2,'admin_operator',null,'P23 harness founder retired for the race')",[a,operator]);
+   const others=Number((await db.query("select count(*) n from auth.users where raw_app_meta_data->>'role' in ('founder','founder_admin','owner') and coalesce(raw_app_meta_data->>'disabled','false')<>'true' and id not in ($1,$2)",[a,b])).rows[0].n);
+   assert.equal(others,0,'exactly two active founders before the race');
+   const r=await raceIn(2,(c,i)=>c.query("select govern_account($1,$2,'admin_operator',null,'P23 concurrent founder demotion')",i===0?[a,b]:[b,a]));
+   const s=summary(r.results);
+   const active=Number((await db.query("select count(*) n from auth.users where id in ($1,$2) and raw_app_meta_data->>'role'='founder_admin'",[a,b])).rows[0].n);
+   assert.equal(active,1,'exactly one founder remains');assert.equal(s.committed,1,'exactly one demotion commits');
+   const events=Number((await db.query("select count(*) n from account_governance_events where target_id in ($1,$2)",[a,b])).rows[0].n);
+   assert.equal(events,1,'one history entry');return out(r);});
+
   await db.query("select count(*) from p23_concurrency_marker where run_id=$1",[report.run_id]).then(x=>assert.equal(Number(x.rows[0].count),1));
   await coord.end();
   report.status=report.failures.length?'FAIL':'PASS';

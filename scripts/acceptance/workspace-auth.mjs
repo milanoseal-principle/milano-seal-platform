@@ -14,6 +14,7 @@ import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
 import { exerciseItalyJourney, startSyntheticShippo } from "./italy-journey.mjs";
 import { startSyntheticResend } from "./synthetic-resend.mjs";
 import { exerciseNotificationDelivery } from "./notification-delivery.mjs";
+import { exerciseAccountGovernance } from "./account-governance.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -400,6 +401,10 @@ try {
   if (corridorFailures.length) {
     stage = corridorFailures.map(failure => failure.name).join("+");
     throw corridorFailures[0].error;
+  }
+  if (credentials.has("administrator") && runs("account-governance")) {
+    stage = "account-governance";
+    await exerciseAccountGovernance({ browser, origin: appOrigin, admin, credentials, evidence, namespace, users, sql });
   }
   if (!commercialOnly && runs("revoked-account-denial")) {
     stage = "revoked-account-denial";

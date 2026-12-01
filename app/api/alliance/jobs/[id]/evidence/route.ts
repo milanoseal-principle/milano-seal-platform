@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { inspectDocumentPreflight, preflightColumns } from "@/lib/intelligence/execution-brain/documentPreflight";
-import { allianceReportContext } from "@/lib/alliance/partnerRequest";
+import { requireAlliancePartnerSession } from "@/lib/alliance/partnerRequest";
 import { assignmentErrorResponse } from "@/lib/alliance/assignmentReportErrors";
 import { appendLedger } from "@/lib/custodyLedger";
 import { logActivity } from "@/lib/activity";
@@ -19,7 +19,7 @@ const KINDS = new Set(["evidence", "correction_response"]);
 // ownership, state and same-Matter checks as a JSON report). Nothing is released or approved here.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(req)) return NextResponse.json({ error: "SAME_ORIGIN_REQUIRED" }, { status: 403 });
-  const context = await allianceReportContext();
+  const context = await requireAlliancePartnerSession();
   if ("error" in context) return context.error;
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "ASSIGNMENT_NOT_FOUND" }, { status: 404 });
