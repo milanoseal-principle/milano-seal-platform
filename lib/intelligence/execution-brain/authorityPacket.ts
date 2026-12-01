@@ -171,6 +171,8 @@ export interface AuthorityPacketInput {
   custodyEvents?: readonly CustodyEvidenceRow[] | null;
   /** Issuing lane from route intelligence; a federal document never takes a state apostille route. */
   issuingLane?: "state" | "federal" | "unresolved" | null;
+  /** A founder-approved immutable 'executed' document version exists (canonical in-person/mobile execution proof). */
+  executedVersionApproved?: boolean;
 }
 
 export interface AuthorityPacketProjection {
@@ -230,8 +232,12 @@ const time = (value: string | null | undefined) => {
 };
 
 /** Execution completion from canonical evidence only (RON session or Matter state). */
-export function executionCompleted(matterState: string | null | undefined, ronSessionStatus: string | null | undefined) {
+// deals.status uses the canonical 12-state machine, where an executed in-person Matter stays in
+// in_execution (before ron_completed in the design list), so the state index alone could never prove
+// execution. A founder-approved executed version is the canonical evidence for non-RON execution.
+export function executionCompleted(matterState: string | null | undefined, ronSessionStatus: string | null | undefined, executedVersionApproved = false) {
   if (ronSessionStatus && RON_EXECUTION_COMPLETE.has(ronSessionStatus)) return true;
+  if (executedVersionApproved && matterState !== null && matterState !== undefined && !EXCEPTION_STATES.has(matterState)) return true;
   if (!matterState || EXCEPTION_STATES.has(matterState)) return false;
   return (MATTER_STATES as readonly string[]).indexOf(matterState) >= EXECUTION_COMPLETE_INDEX;
 }
@@ -343,7 +349,7 @@ export function composeAuthorityPacket(input: AuthorityPacketInput, now: Date = 
 
   // ── Documents (canonical Matter document records only) ──
   const executionRequired = truth.notarization_requirement !== "not_required";
-  const executed = executionCompleted(input.matterState, input.ronSessionStatus);
+  const executed = executionCompleted(input.matterState, input.ronSessionStatus, input.executedVersionApproved === true);
   const readiness = evaluateExecutionDocumentReadiness(input.files);
   const documents: PacketDocument[] = readiness.candidates.map((row) => {
     const file = row as PacketFileRow;

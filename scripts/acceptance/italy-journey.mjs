@@ -105,33 +105,49 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     const createdClient = await admin.auth.admin.createUser({ ...clientLogin, email_confirm: true, app_metadata: { role: "client" } });
     users.push(createdClient.data.user.id);
     const founderId = accountIds.get("release-founder");
-    const matterId = randomUUID();
-    const reference = `SIM-ITC-${matterId.slice(0, 8)}`;
-    const now = new Date().toISOString();
-    const inserted = await admin.from("deals").insert({
-      id: matterId, deal_id: reference, wise_reference: reference, email: clientLogin.email, client_name: "Synthetic Italy Principal",
-      phone: "+1 555 0101", document_type: "Power of Attorney", origin_state: "Florida", destination_country: "Italy", apostille_required: true,
-      status: "intake_received", payment_status: "unpaid", payment_confirmed: false, amount_due: 100, amount_paid: 0, currency: "USD",
-      payment_link: "https://wise.com/pay/synthetic-acceptance-only",
-      ship_to: { name: "Synthetic Italy Principal", street1: "Via Sintetica 1", city: "Roma", state: "RM", zip: "00100", country: "IT" },
-      execution_truth: {
-        version: 1, notarization_requirement: "required", authentication_requirement: "required", execution_method: "in_person",
-        notarial_act: "acknowledgment", execution_location: "Sarasota, FL", notary_jurisdiction: "FL",
-        review_confirmed_by: founderId, review_confirmed_at: now,
-      },
-    });
-    assert.equal(inserted.error, null, inserted.error?.message);
-    const quoted = await admin.from("deals").update({ quote_approved_at: now, quote_review_required: false, pricing_version: "ACCEPTANCE",
-      quote_breakdown: [{ category: "base", amount: 100 }], original_total: 100, eligible_subtotal: 100, non_discountable_total: 0, discount_amount: 0, final_total: 100 }).eq("id", matterId);
-    assert.equal(quoted.error, null, quoted.error?.message);
-    for (const state of ["under_review", "quoted", "awaiting_payment"]) {
-      assert.equal((await admin.from("deals").update({ status: state, deal_status: state }).eq("id", matterId)).error, null);
-    }
-    const matter = async columns => (await admin.from("deals").select(columns).eq("id", matterId).single()).data;
-    run.matter = reference;
     const founder = await signIn(credentials.get("release-founder"));
     const coordinator = await signIn(credentials.get("operator"));
     const client = await signIn(clientLogin);
+    const anonymous = await signIn(null);
+
+    const matter = async columns => (await admin.from("deals").select(columns).eq("id", matterId).single()).data;
+    step("secure-intake");
+    const token = await anonymous.request.get(origin + "/api/intake/idempotency");
+    assert.ok(token.ok(), `intake token → ${token.status()}`);
+    const intakeData = { name: "Synthetic Italy Principal", email: clientLogin.email, document_type: "Power of Attorney", country: "Italy" };
+    const intakeResponse = await anonymous.request.post(origin + "/api/intake", { data: intakeData, timeout: 90_000 });
+    assert.ok(intakeResponse.ok(), `secure intake → ${intakeResponse.status()}`);
+    const receipt = await intakeResponse.json();
+    const persisted = (await admin.from("deals").select("id,deal_id,quote_approved_at,payment_confirmed,destination_country").eq("email", clientLogin.email).single()).data;
+    assert.equal(persisted.deal_id, receipt.deal_id, "one canonical Matter from intake");
+    assert.equal(persisted.quote_approved_at, null);
+    const matterId = persisted.id;
+    const reference = persisted.deal_id;
+    // Client-provided contact and delivery facts (not lifecycle state).
+    assert.equal((await admin.from("deals").update({ phone: "+1 555 0101", origin_state: "Florida",
+      ship_to: { name: "Synthetic Italy Principal", street1: "Via Sintetica 1", city: "Roma", state: "RM", zip: "00100", country: "IT" } }).eq("id", matterId)).error, null);
+    pass("SECURE_INTAKE");
+
+    step("execution-review-and-quote");
+    const facts = { document_type: "Power of Attorney", destination_country: "Italy", origin_state: "Florida", document_count: 1, signer_count: 1 };
+    const reviewBody = {
+      execution_truth: { notarization_requirement: "required", authentication_requirement: "required", execution_method: "in_person",
+        notarial_act: "acknowledgment", signer_location: "Sarasota, Florida", execution_location: "Sarasota, Florida", notary_jurisdiction: "FL" },
+      review: { ...facts, witness_count: 0, document_reviewed: true, signer_reviewed: true, witness_reviewed: true, eligibility_reviewed: true,
+        reason: "Synthetic Italy-bound power of attorney document and signer review" },
+    };
+    const reviewPath = `/api/dashboard/matters/${matterId}/execution-review`;
+    assert.equal((await post(client, reviewPath, reviewBody)).status(), 403, "client cannot confirm execution review");
+    await json(await post(coordinator, reviewPath, reviewBody), "execution review");
+    const { execution_truth } = await matter("execution_truth");
+    const quoted = await post(coordinator, `/api/deals/${matterId}/quote`, { ...facts, execution_truth });
+    const quoteBody = await quoted.json().catch(() => ({}));
+    run.quote = { status: quoted.status(), code: quoteBody.code ?? quoteBody.error ?? null, review: quoteBody.route_intelligence?.review_reasons ?? quoteBody.review_reasons ?? null };
+    assert.ok(quoted.ok(), `governed quote → ${quoted.status()} ${String(quoteBody.code ?? quoteBody.error ?? "")}`);
+    const priced = await matter("quote_approved_at,final_total,amount_due,invoice_retainer,invoice_balance,status");
+    run.pricing = { final_total: priced.final_total, amount_due: priced.amount_due, retainer: priced.invoice_retainer, balance: priced.invoice_balance, status: priced.status };
+    pass("APPROVED_QUOTE");
+    run.matter = reference;
 
     step("source-and-settlement");
     const source = await syntheticPdf("SYNTHETIC POWER OF ATTORNEY - NOT A LEGAL DOCUMENT");
@@ -139,13 +155,18 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
       multipart: { file: { name: "procura.pdf", mimeType: "application/pdf", buffer: source }, label: "Synthetic power of attorney" } }), "client upload");
     const intake = (await admin.from("document_versions").select("id").eq("matter_id", matterId).eq("stage", "intake_upload")
       .contains("metadata", { document_id: uploaded.document_id }).single()).data;
+    const payable = await matter("amount_due,final_total,wise_reference,deal_id,payment_link,currency");
+    const due = Number(payable.amount_due);
+    const wiseReference = payable.wise_reference ?? payable.deal_id;
+    run.settlementBasis = { amount_due: due, final_total: Number(payable.final_total), has_payment_link: Boolean(payable.payment_link) };
     const handoff = randomUUID();
     assert.equal((await admin.from("matter_evidence_ledger").insert({ id: handoff, matter_id: matterId, event_type: "WISE_PAYMENT_HANDOFF_OPENED", domain: "payment",
       actor_type: "client", actor_id: createdClient.data.user.id, source: "portal-wise-payment-ritual",
-      metadata: { amountDue: 100, currency: "USD", wiseReference: reference, paymentUrlFingerprint: sha256("https://wise.com/pay/synthetic-acceptance-only") } })).error, null);
-    assert.equal((await admin.rpc("begin_wise_payment_attempt", { p_deal_id: matterId, p_handoff_id: handoff, p_actor_id: createdClient.data.user.id })).error, null);
-    const settlement = await admin.rpc("confirm_wise_payment_from_provider_notification", { p_deal_id: matterId, p_payment_reference: reference,
-      p_provider_resource_id: randomUUID(), p_gross_amount: 100, p_net_amount: 100, p_fee_amount: 0, p_currency: "USD",
+      metadata: { amountDue: due, currency: payable.currency ?? "USD", wiseReference, paymentUrlFingerprint: sha256(payable.payment_link ?? "") } })).error, null);
+    const begun = await admin.rpc("begin_wise_payment_attempt", { p_deal_id: matterId, p_handoff_id: handoff, p_actor_id: createdClient.data.user.id });
+    assert.equal(begun.error, null, `begin payment attempt: ${begun.error?.message}`);
+    const settlement = await admin.rpc("confirm_wise_payment_from_provider_notification", { p_deal_id: matterId, p_payment_reference: wiseReference,
+      p_provider_resource_id: randomUUID(), p_gross_amount: due, p_net_amount: due, p_fee_amount: 0, p_currency: payable.currency ?? "USD",
       p_settled_at: new Date().toISOString(), p_evidence_locator: "acceptance:synthetic-italy-settlement", p_actor: "isolated-acceptance" });
     assert.equal(settlement.error, null, settlement.error?.message);
     await json(await post(founder, `/api/deals/${matterId}/schedule`, { scheduled_at: new Date(Date.now() + 86_400_000).toISOString() }), "schedule");
@@ -174,6 +195,17 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     }), "record authority review");
     run.authorityStatus = reviewed.authority?.status;
     pass("AUTHORITY_REVIEW_RECORDED");
+
+    step("official-form");
+    const listing = await json(await get(founder, "/api/dashboard/state-authorities"), "state authorities");
+    const floridaRow = (listing.authorities ?? []).find(row => row.authority?.id === florida.id);
+    const asset = floridaRow?.officialForm?.asset;
+    run.officialForm = { status: floridaRow?.officialForm?.status ?? null, has_asset: Boolean(asset?.id) };
+    assert.ok(asset?.id && asset?.sha256, "a registered Florida form asset");
+    const assetPath = `/api/dashboard/state-authorities/assets/${asset.id}`;
+    assert.equal((await patch(founder, assetPath, { action: "verify", sha256: "0".repeat(64), evidence_note: "Wrong hash must be refused" })).status(), 409, "form verification is bound to the registered hash");
+    await json(await patch(founder, assetPath, { action: "verify", sha256: asset.sha256, evidence_note: "Disposable acceptance: registered form hash confirmed" }), "verify official form");
+    pass("OFFICIAL_FORM_VERIFIED");
 
     step("authority-packet");
     const packetPath = `/api/dashboard/matters/${matterId}/authority-packet`;

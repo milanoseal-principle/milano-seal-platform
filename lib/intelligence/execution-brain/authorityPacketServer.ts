@@ -45,7 +45,7 @@ export async function loadAuthorityPacket(
   const recorded = readRecordedAuthorityPacket(matter.execution_truth);
   const authorityId = options.authorityId ?? recorded?.authority_id ?? null;
   const authorityQuery = supabase.from("state_authorities").select(STATE_AUTHORITY_FIELDS);
-  const [{ data: files }, { data: sessions }, { data: custody }, { data: authority }] = await Promise.all([
+  const [{ data: files }, { data: sessions }, { data: custody }, { data: authority }, { data: executedVersions }] = await Promise.all([
     supabase
       .from("files")
       .select("id, name, filename, category, mime_type, file_type, sha256, storage_path, structural_status, structural_review_reason")
@@ -66,6 +66,14 @@ export async function loadAuthorityPacket(
             .eq("authority_name", FLORIDA_DOS_APOSTILLE_FORM.authorityName)
             .maybeSingle()
         : Promise.resolve({ data: null }),
+    supabase
+      .from("document_versions")
+      .select("id")
+      .eq("matter_id", matter.id)
+      .eq("stage", "executed")
+      .eq("approval_status", "approved")
+      .is("superseded_by", null)
+      .limit(1),
   ]);
   const authorityRecord = (authority ?? null) as unknown as StateAuthorityRecord | null;
   const { data: assets } = authorityRecord?.id
@@ -89,6 +97,7 @@ export async function loadAuthorityPacket(
         assets: (assets ?? []) as AuthoritySourceAsset[],
         custodyEvents: (custody ?? []) as CustodyEvidenceRow[],
         issuingLane: route.issuingLane,
+        executedVersionApproved: (executedVersions ?? []).length > 0,
       },
       now,
     );
