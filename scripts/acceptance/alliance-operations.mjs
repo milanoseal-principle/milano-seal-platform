@@ -291,7 +291,7 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
         "progress, same-Matter evidence, correction response via API with persisted history",
         "accept → start → complete via API", "open correction blocks completion", "completion replay rejected", "completed assignment visible"],
       operatorReview: ["request correction", "acknowledge", "partner cannot review"],
-      notifications: "5 queued to partner/assigner only, pending (not delivered)",
+      notifications: `${allianceNotes.length} queued to partner/assigner only, pending (not delivered)`,
       activity: "5 canonical-UUID activity rows",
       credentialVerification: "admin-level only (partner and execution coordinator denied)",
       suspension: "suspended partner cannot accept; eligibility re-evaluated with blocker",
