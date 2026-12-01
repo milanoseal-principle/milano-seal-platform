@@ -1,12 +1,31 @@
 # 61-section execution directive — completion matrix
 
+## December 1, 2026 continuation
+
+- PR [#605](https://github.com/milanoseal-principle/milano-seal-platform/pull/605) merged at `c520328b98b25294df75d5f022d78960528c78f6`. Follow-on work is in draft PR [#606](https://github.com/milanoseal-principle/milano-seal-platform/pull/606).
+- Account governance — `IMPLEMENTED_ACCEPTANCE_PENDING`. Migration 188, the administrator dashboard and service-only APIs cover account review, bounded role changes, platform disable/reactivate, and append-only history. The interrupted unpublished files were unavailable. This implementation uses the existing authoritative Supabase Auth role and disabled flag. Founders include the existing owner role. Administrators cannot change another administrator, a founder, or an admin operator, or assign a privileged role. Role-specific provisioning remains governed by the existing workspace.
+- Source `d020290c6b6d7523eca80050d5c82a9928ad9308` passed the local optimized build and its intake pricing privacy scan. The native PostgreSQL 16.16 P23 run at this SHA passed 41/41. Two independent backends reached the founder-demotion barrier. One committed, one returned `42501`, exactly one of the two remained a founder, the losing actor's retry was refused, and the winning retry produced no additional audit row. The 188-file isolated migration replay passed.
+- The merged candidate had duplicate professional upload payload keys and an out-of-date generated route map. The continuation keeps the uploaded filename as the version name, retains the display label on the file row, and regenerates the route inventory. The independent, source-bound intake access review remains stale. The protected-path validator still requires independent approval for migration 188.
+- As of December 1, the live production alias resolved to Vercel READY deployment `dpl_G7cXANESueKWCVjs77ZXMVS5BePo` at `6e937a4f48a5b43178c1173f69095669d481c879`. Latest main entered Vercel ERROR at `dpl_F58ihKNkyWdf1Wp4QeNQHiz7q8ZM`. The build log identified `generate-route-map.mjs --check` as the first failed gate. GitHub Actions did not start the validation job because of an account billing lock. GitHub reports `main` unprotected.
+- Production remains **NO-GO**. This continuation leaves live acceptance and provider evidence pending. It does not resolve the independent review, operator approvals, billing lock, branch protection, commercial and jurisdiction policy decisions, migration release authorization, or Tiffany's existing Wise settlement evidence.
+
+### Migration inventory and release dependencies
+
+The [full inventory](PHASE_V_MIGRATION_INVENTORY.tsv) records replay order, all 188 SHA-256 values, exact history matches and the targeted catalog comparison. The 187 migrations already on main are byte-identical on the draft. The supported fresh replay starts with the existing prerequisite in `supabase/migration-replay-plan.json`. The hosted history contained 105 records on December 1 at 3:19 a.m. Eastern, with 152 repository filenames lacking an exact history match. Historical renumbering and manually applied schema effects prevent this difference from being used as a deployment list.
+
+The existing P12 catalog comparison found 11 applied, 12 missing, three partial, two drifted and two requiring review across the 30 targeted migrations. Production preflight still lacks all three final-balance RPCs and four review-intake persistence/fencing RPCs. The catalog comparison and history must be reconciled with the approved hosted baseline before the full release rehearsal.
+
+Migration 188 adds `sign_in_account_governance_history` plus `review_sign_in_accounts` and `govern_sign_in_account`. A read-only hosted check found all three absent, verified the two Auth timestamp columns it uses and confirmed that the migration owner can update `auth.users`. The migration creates no account changes at install time. After independent review, backup/restore rehearsal and authorized application, verify that the history table has RLS, that both procedures exist and are executable only by the intended service role, and that direct history writes remain unavailable to API roles. If application recovery is required, withdraw the candidate application and preserve the history table. Any necessary access correction requires a new governed event.
+
+## Prior execution directive evidence
+
 PR #602 is merged into `main` at `be225849`. The published candidate `e93e83fbb744041660216645e12944afa08feaf1` has the same source tree as that merge. Earlier: #597–#601 merged (#601 from the Codex branch: jurisdiction discovery, courier address projection, current financial clearance for shipments, P22 Italy courier fixture).
 Classifications: `IMPLEMENTED_AND_VERIFIED` (isolated disposable evidence below),
 `IMPLEMENTED_ACCEPTANCE_PENDING`, `IMPLEMENTATION_REQUIRED`, `EXTERNAL_AUTHORITY_BLOCKED`,
 `STAGED_ONLY`. "Verified" always means verified in a disposable loopback Supabase with all canonical
 migrations applied and synthetic fixtures only. Nothing here is hosted, deployed or live verified.
 
-Migrations: **187** (170 existing + 17 forward). The 11 protected hashes are unchanged and verified.
+At the prior checkpoint there were **187** migrations (170 existing + 17 forward), including 11 protected hashes.
 
 | # | Migration | SHA-256 |
 |---|---|---|
@@ -27,6 +46,7 @@ Migrations: **187** (170 existing + 17 forward). The 11 protected hashes are unc
 | 185 | `20261201120000_alliance_partner_escalation_and_profile.sql` | `a42fd0ed34cf8ef215afa8f960a04f06d98bc6ac6a6db7b35fc598b0dd3ef370` |
 | 186 | `20261201130000_document_version_rejection.sql` | `b368190cb93e77eff041ef08457411f123e23ee2dde1a7695ce5a4b24186ffa8` |
 | 187 | `20261201140000_alliance_assignment_coverage_authority.sql` | `ae591b3b3b9cfb3dcc70e34392637144718b653e8e077aafaf8761c0799e8855` |
+| 188 | `20261201150000_account_governance.sql` | `4b05386d146be4bdd489948a125d36e030ed05fbbaeb8eee8906bc26e91a5706` |
 
 The review inventory contains 28 candidate migrations: 11 historical pins and 17 forward additions. Actual pending production history must be reconciled against the hosted database before approval or dispatch. 178–181 align fresh installs with hosted schema facts recorded in the P12 hosted metadata; 180 also revokes anon/authenticated SELECT on `client_safe_documents_view` (a tightening that needs production approval).
 
