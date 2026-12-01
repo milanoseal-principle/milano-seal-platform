@@ -17,8 +17,9 @@ export const ACCOUNT_GOVERNANCE_ERRORS: Array<[string, number]> = [
 ];
 
 export function accountGovernanceError(message: unknown) {
-  const text = String(message ?? "");
-  for (const [code, status] of ACCOUNT_GOVERNANCE_ERRORS) if (text.includes(code)) return NextResponse.json({ error: code }, { status });
+  // Exact token match: SELF_GOVERNANCE_FORBIDDEN must not be reported as GOVERNANCE_FORBIDDEN.
+  const tokens = new Set(String(message ?? "").match(/[A-Z][A-Z_]+/g) ?? []);
+  for (const [code, status] of ACCOUNT_GOVERNANCE_ERRORS) if (tokens.has(code)) return NextResponse.json({ error: code }, { status });
   return NextResponse.json({ error: "ACCOUNT_GOVERNANCE_UNAVAILABLE" }, { status: 503 });
 }
 

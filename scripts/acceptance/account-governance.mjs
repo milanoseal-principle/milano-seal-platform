@@ -48,22 +48,24 @@ export async function exerciseAccountGovernance({ browser, origin, admin, creden
     }
 
     evidence.accountGovernanceStage = "role-change";
-    assert.equal((await change(administrator, vaTarget.id, { role: "va_manager", reason: "short" })).status(), 422, "reason required");
-    assert.equal((await change(administrator, vaTarget.id, { role: "superuser", reason: "Synthetic invalid role request" })).status(), 422, "unknown role refused");
+    const shortReason = await change(administrator, vaTarget.id, { role: "va_manager", reason: "short" });
+    assert.equal(shortReason.status(), 422, `reason required (${shortReason.status()} ${await shortReason.text()})`);
+    const badRole = await change(administrator, vaTarget.id, { role: "superuser", reason: "Synthetic invalid role request" });
+    assert.equal(badRole.status(), 422, `unknown role refused (${badRole.status()} ${await badRole.text()})`);
     const elevate = await change(administrator, vaTarget.id, { role: "admin_operator", reason: "Synthetic privileged role request" });
     assert.deepEqual([elevate.status(), (await elevate.json()).error], [403, "PRIVILEGED_ACCOUNT_REQUIRES_FOUNDER"], "administrator cannot grant an administrator role");
     const promoted = await change(administrator, vaTarget.id, { role: "va_manager", reason: "Synthetic promotion to VA management" });
-    assert.equal(promoted.status(), 200);
-    assert.deepEqual([(await promoted.json()).action, (await metadata(vaTarget.id)).role], ["ROLE_CHANGED", "va_manager"]);
+    assert.equal(promoted.status(), 200, `administrator promotion → ${promoted.status()} ${await promoted.text()}`);
+    assert.deepEqual([(await promoted.json()).action, (await metadata(vaTarget.id)).role], ["ROLE_CHANGED", "va_manager"], "promotion persisted");
     const replay = await change(administrator, vaTarget.id, { role: "va_manager", reason: "Synthetic promotion to VA management" });
     assert.equal((await replay.json()).changed, false, "replay changes nothing");
     const selfChange = await administrator.get(origin + `/api/admin/accounts?q=${encodeURIComponent(credentials.get("administrator").email)}`, { maxRedirects: 0 });
     const selfId = (await selfChange.json()).accounts.find(row => row.self)?.id;
     assert.ok(selfId, "directory marks the caller's own account");
-    assert.equal((await (await change(administrator, selfId, { role: "client", reason: "Synthetic self-change attempt" })).json()).error, "SELF_GOVERNANCE_FORBIDDEN");
+    assert.equal((await (await change(administrator, selfId, { role: "client", reason: "Synthetic self-change attempt" })).json()).error, "SELF_GOVERNANCE_FORBIDDEN", "self-change refused");
     const founderGrant = await change(founder, vaTarget.id, { role: "admin_operator", reason: "Synthetic founder-approved elevation" });
-    assert.equal(founderGrant.status(), 200, "founder may grant an administrator role");
-    assert.equal((await metadata(vaTarget.id)).role, "admin_operator");
+    assert.equal(founderGrant.status(), 200, `founder may grant an administrator role (${founderGrant.status()} ${await founderGrant.text()})`);
+    assert.equal((await metadata(vaTarget.id)).role, "admin_operator", "founder grant persisted");
     assert.equal((await change(administrator, vaTarget.id, { disabled: true, reason: "Synthetic administrator disabling an administrator" })).status(), 403,
       "administrator cannot disable an administrator");
 
