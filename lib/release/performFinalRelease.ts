@@ -99,6 +99,10 @@ export async function performFinalRelease(opts: {
       body: { ok: false, blocked: true, code: "VERIFIED_SETTLEMENT_AND_ZERO_BALANCE_REQUIRED" },
     };
   }
+  // Governed refusals raised by record_document_release are stable exception codes; report them
+  // instead of a generic persistence failure so operators can act on the actual control.
+  const refusal=released.error?String(released.error.message??'').match(/^[A-Z][A-Z0-9_]{3,80}$/)?.[0]:null;
+  if (refusal) return { status: 409, body: { ok: false, blocked: true, code: refusal } };
   const result=released.error?null:released.data;
 
   if (!result) {

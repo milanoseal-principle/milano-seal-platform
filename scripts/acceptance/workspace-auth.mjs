@@ -81,6 +81,8 @@ const diag = { role: null, httpStatus: null, path: null };
 // "development" (default) runs next dev; "production" builds and serves with
 // next start so acceptance is not limited to dev-server compilation behavior.
 const appMode = process.env.MILANO_ACCEPTANCE_APP_MODE ?? "development";
+// next dev compiles heavy workspace pages on first visit; production keeps the 90 s bound.
+const navTimeout = appMode === "development" ? 240_000 : 90_000;
 assert.ok(["development", "production"].includes(appMode), "MILANO_ACCEPTANCE_APP_MODE must be development or production");
 
 // Synthetic, per-run cron secret so acceptance can invoke the real reconcile job.
@@ -239,6 +241,20 @@ try {
     users.push(created.data.user.id);
     if (commercialRoles.has(label) || operationalRoles.has(label)) credentials.set(label, { email, password });
     accountIds.set(label, created.data.user.id);
+    if (process.env.MILANO_ACCEPTANCE_API_LOGIN_ONLY === "1") {
+      // Journey-focused runs: real sign-in through the auth endpoint, no dashboard rendering.
+      // Recorded in the evidence; never workspace certification.
+      evidence.apiLoginOnly = true;
+      const apiContext = await browser.newContext();
+      try {
+        const signedIn = await apiContext.request.post(appOrigin + "/api/auth/login", { headers: { origin: appOrigin }, data: { email, password }, maxRedirects: 0 });
+        assert.equal(signedIn.status(), 200, "API sign-in");
+        result.result = "PASS_API_LOGIN_ONLY";
+      } finally {
+        await apiContext.close();
+      }
+      continue;
+    }
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
     try {
       await context.route("**/*", route => {
@@ -254,13 +270,13 @@ try {
       let login;
       if (commercialOnly) {
         login = await context.request.post(appOrigin + "/api/auth/login", { data: { email, password }, maxRedirects: 0 });
-        await page.goto(appOrigin + home, { waitUntil: "domcontentloaded", timeout: 90000 });
+        await page.goto(appOrigin + home, { waitUntil: "domcontentloaded", timeout: navTimeout });
       } else {
-        await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: 90000 });
+        await page.goto(appOrigin + "/login", { waitUntil: "domcontentloaded", timeout: navTimeout });
         await page.getByLabel("Email Address", { exact: true }).fill(email);
         await page.getByLabel("Password", { exact: true }).fill(password);
         [login] = await Promise.all([
-          page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: 90000 }),
+          page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/login", { timeout: navTimeout }),
           page.getByRole("button", { name: "Continue Securely" }).click(),
         ]);
       }
@@ -268,10 +284,11 @@ try {
       assert.equal((await login.json()).role, role);
       result.passedAssertions++;
       stage = "login-redirect";
-      await page.waitForURL(url => url.pathname === home, { timeout: 90000 });
+      await page.waitForURL(url => url.pathname === home, { timeout: navTimeout });
       result.passedAssertions++;
       stage = "workspace-load";
-      const response = await page.goto(appOrigin + target, { waitUntil: "domcontentloaded", timeout: 90000 });
+      const response = await page.goto(appOrigin + target, { waitUntil: "domcontentloaded", timeout: navTimeout });
+      diag.httpStatus = response?.status() ?? null;
       assert.equal(response?.status(), 200);
       assert.equal(new URL(page.url()).pathname, target);
       if (label === "founder") {
@@ -279,7 +296,7 @@ try {
       }
       result.passedAssertions++;
       stage = "workspace-refresh";
-      const refreshed = await page.reload({ waitUntil: "domcontentloaded", timeout: 90000 });
+      const refreshed = await page.reload({ waitUntil: "domcontentloaded", timeout: navTimeout });
       assert.equal(refreshed?.status(), 200);
       assert.equal(new URL(page.url()).pathname, target);
       if (label === "founder") {
@@ -287,7 +304,7 @@ try {
       }
       result.passedAssertions++;
       stage = "cross-role-denial";
-      const rejected = await context.request.get(appOrigin + denied, { maxRedirects: 0, timeout: 90000 });
+      const rejected = await context.request.get(appOrigin + denied, { maxRedirects: 0, timeout: navTimeout });
       assert.equal(rejected.status(), 307);
       assert.equal(new URL(rejected.headers().location, appOrigin).pathname, home);
       result.passedAssertions++;
@@ -341,7 +358,8 @@ try {
     ["italy-fulfillment", () => exerciseItalyFulfillment({ browser, origin: appOrigin, admin, credentials, evidence, users })],
     ["italy-journey", () => exerciseItalyJourney({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, users, shippo, appMode })],
   ]) {
-    if (commercialOnly || !runs(name)) continue;
+    // A commerce-only run executes a corridor stage only when the stage filter names it explicitly.
+    if (!runs(name) || (commercialOnly && stageFilter.size === 0)) continue;
     stage = name;
     try {
       await exercise();

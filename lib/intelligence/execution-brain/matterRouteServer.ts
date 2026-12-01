@@ -23,6 +23,9 @@ export async function loadMatterRoute(
     .select("new_value, occurred_at")
     .eq("matter_id", matter.id)
     .eq("domain", "pricing")
+    // Only quote evidence carries route intelligence; later pricing events (client acceptance,
+    // payment instructions) must not erase the operator-reviewed route facts.
+    .not("new_value->route_intelligence", "is", null)
     .order("occurred_at", { ascending: false })
     .limit(1);
   const prior = ((data?.[0]?.new_value ?? {}) as Record<string, unknown>).route_intelligence as Record<string, unknown> | undefined;

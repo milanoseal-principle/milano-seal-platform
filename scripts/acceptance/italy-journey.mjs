@@ -65,7 +65,11 @@ export async function startSyntheticShippo() {
   server.listen(0, "127.0.0.1");
   await new Promise(resolve => server.once("listening", resolve));
   return {
-    environment: { SHIPPO_BASE_URL: `http://127.0.0.1:${server.address().port}`, SHIPPO_API_KEY: token, SHIPPO_WEBHOOK_SECRET: webhookSecret, SHIPPO_MODE: "test" },
+    environment: { SHIPPO_BASE_URL: `http://127.0.0.1:${server.address().port}`, SHIPPO_API_KEY: token, SHIPPO_WEBHOOK_SECRET: webhookSecret, SHIPPO_MODE: "test",
+      // Synthetic sender address (deployment configuration in hosted environments).
+      SHIPPO_DEFAULT_RETURN_STREET1: "1 Synthetic Way", SHIPPO_DEFAULT_RETURN_CITY: "Largo", SHIPPO_DEFAULT_RETURN_STATE: "FL",
+      SHIPPO_DEFAULT_RETURN_ZIP: "33770", SHIPPO_DEFAULT_RETURN_PHONE: "+1 555 0100", SHIPPO_DEFAULT_RETURN_EMAIL: "returns@example.invalid",
+      SHIPPO_CUSTOMS_CERTIFY_SIGNER: "Synthetic Acceptance Declarant" },
     webhookSecret, state, close: () => new Promise(resolve => server.close(resolve)),
   };
 }
@@ -161,20 +165,22 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     // configuration; a production build keeps checkout closed (a release control, not bypassed).
     const surface = "client_quote_acceptance";
     const offerPath = `/api/portal/me/policy-acceptance?surface=${surface}&deal_id=${matterId}`;
+    let offer = { currency: "USD" };
     if (appMode === "production") {
+      // Production builds keep approved checkout closed; the canonical instruction path issues the
+      // Wise reference without client checkout acceptance.
       assert.equal((await get(client, offerPath)).status(), 404, "production build keeps checkout closed");
-      run.result = "REQUIRES_DEVELOPMENT_COMMERCIAL_SEGMENT";
       run.productionCheckoutGate = "closed_as_required";
-      return;
+    } else {
+      const termsOwner = await signIn(credentials.get("founder"));
+      const draft = await json(await post(termsOwner, "/api/dashboard/policies", { action: "create_draft", policy_type: "TERMS_OF_SERVICE",
+        version: `synthetic-italy-${matterId.slice(0, 8)}`, content: "Synthetic terms for disposable Italy acceptance.",
+        effective_at: new Date(Date.now() - 60_000).toISOString(), required_surfaces: [surface] }), "create terms");
+      await json(await post(termsOwner, "/api/dashboard/policies", { action: "activate", id: draft.id }), "activate terms");
+      offer = (await json(await get(client, offerPath), "client quote offer")).data;
+      await json(await post(client, "/api/portal/me/policy-acceptance", { surface, deal_id: matterId, offer }), "client accepts quote");
     }
-    const termsOwner = await signIn(credentials.get("founder"));
-    const draft = await json(await post(termsOwner, "/api/dashboard/policies", { action: "create_draft", policy_type: "TERMS_OF_SERVICE",
-      version: `synthetic-italy-${matterId.slice(0, 8)}`, content: "Synthetic terms for disposable Italy acceptance.",
-      effective_at: new Date(Date.now() - 60_000).toISOString(), required_surfaces: [surface] }), "create terms");
-    await json(await post(termsOwner, "/api/dashboard/policies", { action: "activate", id: draft.id }), "activate terms");
     const quoteState = await matter("quote_approved_at");
-    const offer = (await json(await get(client, offerPath), "client quote offer")).data;
-    await json(await post(client, "/api/portal/me/policy-acceptance", { surface, deal_id: matterId, offer }), "client accepts quote");
     const pay = data => post(client, `/api/deals/${matterId}/pay`, data);
     const retainer = await json(await pay({ paymentType: "retainer", quoteVersion: quoteState.quote_approved_at }), "retainer instruction");
     const observation = "/api/portal/me/payment-observation";
@@ -182,7 +188,7 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     await json(await post(client, observation, { deal_id: matterId }), "client submission");
     const retainerEvidence = {
       p_deal_id: matterId, p_payment_reference: retainer.reference, p_provider_resource_id: randomUUID(),
-      p_gross_amount: Number(retainer.amount), p_net_amount: Number(retainer.amount), p_fee_amount: 0, p_currency: offer.currency,
+      p_gross_amount: Number(retainer.amount), p_net_amount: Number(retainer.amount), p_fee_amount: 0, p_currency: retainer.currency ?? offer.currency,
       p_settled_at: new Date().toISOString(), p_evidence_locator: "acceptance:synthetic-italy-retainer", p_actor: "isolated-acceptance",
     };
     const settledRetainer = await admin.rpc("confirm_wise_payment_from_provider_notification", retainerEvidence);
@@ -249,6 +255,15 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     const packetBytes = await syntheticPdf("SYNTHETIC APOSTILLE SUBMISSION PACKET - NOT A LEGAL DOCUMENT");
     const submitted = await upload("apostille_packet", executed, packetBytes, "apostille-packet.pdf", { submission_reference: "SIM-FL-DOS-SUBMISSION" });
     await approve(submitted, packetBytes);
+    const submissionPath = `/api/dashboard/matters/${matterId}/authority-submission`;
+    const submissionBody = { submission_version_id: submitted, reason: "Packet submitted to the Florida Department of State (synthetic)" };
+    assert.equal((await post(client, submissionPath, submissionBody)).status(), 403, "client cannot record authority submission");
+    assert.equal((await post(founder, submissionPath, { ...submissionBody, submission_version_id: executed })).status(), 409, "only an approved authority packet version counts");
+    const submittedState = await json(await post(founder, submissionPath, submissionBody), "record authority submission");
+    assert.equal(submittedState.status, "apostille_processing");
+    assert.equal((await json(await post(founder, submissionPath, submissionBody), "replay authority submission")).duplicate, true);
+    assert.equal((await matter("status")).status, "apostille_processing");
+    pass("AUTHORITY_SUBMISSION");
     const apostilleBytes = await syntheticPdf("SYNTHETIC RETURNED APOSTILLE - NOT A LEGAL DOCUMENT");
     const returned = await upload("apostilled", submitted, apostilleBytes, "apostille-returned.pdf");
     await approve(returned, apostilleBytes);
@@ -295,11 +310,15 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
 
     step("final-packet-and-release");
     const finalBytes = await syntheticPdf("SYNTHETIC FINAL PACKET (APOSTILLED) - NOT A LEGAL DOCUMENT");
-    const finalApostille = await upload("final_packet", returned, finalBytes, "final-apostille.pdf");
-    const finalTranslationBytes = await syntheticPdf("SYNTHETIC FINAL PACKET (TRANSLATION) - NOT A LEGAL DOCUMENT");
-    const finalTranslation = await upload("final_packet", translation, finalTranslationBytes, "final-translation.pdf");
+    // record_document_release releases only final packets whose parent is the approved apostille; a
+    // translation-derived final packet is not releasable under the current (unchanged) release policy.
+    // The QC-passed translation is associated with the final packet by reference.
+    const finalApostille = await upload("final_packet", returned, finalBytes, "final-apostille.pdf", { submission_reference: `translation:${opened.job_id}` });
     await approve(finalApostille, finalBytes);
-    await approve(finalTranslation, finalTranslationBytes);
+    const finalRow = (await admin.from("document_versions").select("parent_version_id,metadata").eq("id", finalApostille).single()).data;
+    assert.equal(finalRow.parent_version_id, returned, "final packet derives from the returned apostille");
+    assert.equal(finalRow.metadata?.submission_reference, `translation:${opened.job_id}`, "translation associated with the final packet");
+    run.translationReleasePolicy = "TRANSLATION_DERIVED_FINAL_PACKET_NOT_RELEASABLE_PENDING_APPROVAL";
     step("final-financial-clearance");
     const balanceInstruction = await json(await pay({ paymentType: "final_balance" }), "final balance instruction");
     const finalEvidence = { matterId, paymentReference: balanceInstruction.reference, providerResourceId: randomUUID(), currency: balanceInstruction.currency,
@@ -331,32 +350,43 @@ export async function exerciseItalyJourney({ browser, origin, admin, credentials
     assert.equal((await post(founder, legsPath, { leg_type: "final_international", evidence_note: "Duplicate final leg attempt", release_action_confirmed: true })).status(), 409, "one active final leg");
     const quote = await json(await post(founder, `${legsPath}/${legId}/rates`, { action: "quote" }), "courier rates");
     const rate = quote.rates?.[0];
-    await json(await post(founder, `${legsPath}/${legId}/rates`, { action: "select", provider_shipment_ref: quote.provider_shipment_ref, selected_rate_id: rate?.provider_rate_id ?? rate?.id ?? rate?.object_id }), "select rate");
-    const label = await json(await post(founder, `${legsPath}/${legId}/label`, { action: "purchase", evidence_note: "Label purchase for the released packet", operator_authorized: true, release_action_confirmed: true }), "label claim");
+    await json(await post(founder, `${legsPath}/${legId}/rates`, { action: "select", provider_shipment_ref: quote.provider_shipment_ref, selected_rate_id: rate?.rate_id }), "select rate");
+    const labelResponse = await post(founder, `${legsPath}/${legId}/label`, { action: "purchase", evidence_note: "Label purchase for the released packet", operator_authorized: true, release_action_confirmed: true });
+    if (!labelResponse.ok()) {
+      const tx = shippo.state.transactions.at(-1);
+      const probe = await admin.rpc("record_shipment_leg_label", { p_matter_id: matterId, p_leg_id: legId, p_success: true, p_transaction_id: tx?.object_id ?? null,
+        p_tracking_number: tx?.tracking_number ?? null, p_evidence: { status: "SUCCESS" }, p_actor_id: accountIds.get("release-founder") });
+      run.labelPersistProbe = { code: probe.error?.code ?? null, message: String(probe.error?.message ?? "").slice(0, 200) };
+    }
+    const label = await json(labelResponse, "label claim");
     assert.equal((await post(founder, `${legsPath}/${legId}/label`, { action: "purchase", evidence_note: "Duplicate label purchase", operator_authorized: true, release_action_confirmed: true })).status(), 409, "duplicate label refused");
     assert.equal(shippo.state.transactions.length, 1, "exactly one provider label");
     await json(await post(founder, `${legsPath}/${legId}/dispatch`, { evidence_note: "Carrier handoff recorded by the operator", release_action_confirmed: true }), "dispatch");
     const tracking = shippo.state.transactions[0].tracking_number;
     const event = (status, extra = {}) => JSON.stringify({ event: "track_updated", data: { tracking_number: tracking, carrier: "dhl_express",
-      transaction: shippo.state.transactions[0].object_id, metadata: `matter:${matterId};leg:${legId}`, tracking_status: { status, status_date: new Date().toISOString() }, ...extra } });
+      transaction: shippo.state.transactions[0].object_id, metadata: extra.metadata ?? matterId, tracking_status: { status, status_date: new Date().toISOString() } } });
     const deliver = body => anonymous.request.post(origin + "/api/courier/webhook", { headers: { "content-type": "application/json",
       "X-Shippo-Signature-HMAC-SHA256-V2": createHmac("sha256", shippo.webhookSecret).update(body).digest("hex") }, data: body, maxRedirects: 0 });
     const unsigned = await anonymous.request.post(origin + "/api/courier/webhook", { headers: { "content-type": "application/json", "X-Shippo-Signature-HMAC-SHA256-V2": "0".repeat(64) }, data: event("DELIVERED"), maxRedirects: 0 });
     assert.equal(unsigned.status(), 401, "unsigned carrier event refused");
+    await json(await deliver(event("DELIVERED", { metadata: randomUUID() })), "cross-Matter event");
+    assert.notEqual((await admin.from("matter_shipment_legs").select("custody_status").eq("id", legId).single()).data.custody_status, "delivered",
+      "an event registered for another Matter never changes this leg");
     await json(await deliver(event("TRANSIT")), "transit event");
     const delivered = event("DELIVERED");
     await json(await deliver(delivered), "delivered event");
     await json(await deliver(delivered), "duplicate delivered event");
     const legRow = (await admin.from("matter_shipment_legs").select("custody_status,shipped_at,delivered_at").eq("id", legId).single()).data;
-    assert.equal(legRow.custody_status, "delivered");
+    assert.equal(legRow.custody_status, "delivered", `leg delivered (got ${legRow.custody_status})`);
     pass("COURIER_LABEL_DISPATCH_DELIVERY");
 
     step("client-confirmation");
     const otherClient = await signIn(credentials.get("client"));
     const docs = await json(await get(client, `/api/portal/me/documents?deal_id=${matterId}`), "client documents");
     const docsText = JSON.stringify(docs);
-    assert.ok(docsText.includes(finalApostille) && docsText.includes(finalTranslation), "both released final documents visible");
-    for (const [id, bytes] of [[finalApostille, finalBytes], [finalTranslation, finalTranslationBytes]]) {
+    assert.ok(docsText.includes(finalApostille), "released final document visible");
+    assert.ok(!docsText.includes(translation), "unreleased translation version not exposed");
+    for (const [id, bytes] of [[finalApostille, finalBytes]]) {
       const download = await get(client, `/api/portal/me/documents?deal_id=${matterId}&version_id=${id}`);
       assert.equal(download.status(), 200);
       assert.equal(sha256(await download.body()), sha256(bytes), "delivered bytes equal the approved artifact");
