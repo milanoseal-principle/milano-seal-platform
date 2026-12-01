@@ -37,6 +37,9 @@ const ERRORS: Record<string, string> = {
   UNSUPPORTED_FILE_TYPE: "Only PDF, JPEG or PNG files can be uploaded.",
   FILE_TOO_LARGE: "The file is larger than 25 MB.",
   DOCUMENT_PREFLIGHT_BLOCKED: "The file could not be read as a valid document. Export it again and retry.",
+  UPLOAD_FAILED: "Secure storage is unavailable right now. Nothing was recorded; try again shortly.",
+  EVIDENCE_RECORD_UNAVAILABLE: "The evidence record could not be created. Nothing was reported; try again shortly.",
+  EVIDENCE_CUSTODY_NOT_CONFIRMED: "The report was recorded, but custody evidence was not confirmed. Contact operations before resubmitting.",
 };
 const errorText = (code?: string) => (code && ERRORS[code]) || "The report could not be recorded. Nothing was saved; try again.";
 const ALLOWED = new Set(["application/pdf", "image/jpeg", "image/png"]);

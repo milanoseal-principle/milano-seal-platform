@@ -12,6 +12,8 @@ import { exerciseProfessionalOperations } from "./professional-operations.mjs";
 import { exerciseRonJourney, startSyntheticBlueNotary } from "./ron-journey.mjs";
 import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
 import { exerciseItalyJourney, startSyntheticShippo } from "./italy-journey.mjs";
+import { startSyntheticResend } from "./synthetic-resend.mjs";
+import { exerciseNotificationDelivery } from "./notification-delivery.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -91,6 +93,8 @@ const cronSecret = randomUUID();
 // reaches the real provider.
 const blueNotary = await startSyntheticBlueNotary();
 const shippo = await startSyntheticShippo();
+// Loopback email provider: every notification send in this run reaches only this double.
+const resend = await startSyntheticResend();
 // Optional comma-separated operational stage filter for focused reruns; the
 // default runs every stage.
 const stageFilter = new Set((process.env.MILANO_ACCEPTANCE_STAGES ?? "").split(",").map(value => value.trim()).filter(Boolean));
@@ -109,6 +113,7 @@ function appEnvironment() {
     NEXT_PUBLIC_WISE_HANDLE: "synthetic-acceptance",
     ...blueNotary.environment,
     ...shippo.environment,
+    ...resend.environment,
   };
 }
 
@@ -369,6 +374,11 @@ try {
     stage = "professional-operations";
     await exerciseProfessionalOperations({ browser, origin: appOrigin, admin, matterId, credentials, accountIds, evidence, users });
   }
+  // Uses the Alliance assignment notifications queued by alliance-operations.
+  if (credentials.has("alliance-partner") && runs("alliance-operations") && runs("notification-delivery")) {
+    stage = "notification-delivery";
+    await exerciseNotificationDelivery({ browser, origin: appOrigin, admin, credentials, evidence, resend, cronSecret });
+  }
   // Corridor stages use their own Matters, so one failing does not hide the other's result. They run
   // after the professional stage: the public intake limiter is per client address and every stage
   // submits from loopback, so the professional handoff intakes must not follow the corridor intakes.
@@ -455,6 +465,7 @@ try {
   }
   await blueNotary.close();
   await shippo.close();
+  await resend.close();
   evidence.completedAt = new Date().toISOString();
   if (evidence.cleanupFailed) {
     evidence.result = "FAIL";

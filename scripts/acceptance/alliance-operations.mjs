@@ -266,17 +266,25 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     assert.equal(escalated.dispatch?.status ?? escalated.status, "escalated");
 
     evidence.allianceStage = "rendered-partner-operations";
+    // Private buckets as configured on hosted projects (each stage provisions its own, idempotently).
+    for (const bucket of ["documents", "deal-documents"]) {
+      const created = await admin.storage.createBucket(bucket, { public: false });
+      assert.ok(!created.error || /exist/i.test(created.error.message), `bucket ${bucket}`);
+    }
     const fourth = await json(await post(founderAdmin, "/api/dispatch/request", { matter_id: matterId, requested_service: "execution" },
       { "idempotency-key": randomUUID() }), "rendered dispatch request");
     const renderedAssignment = (await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: fourth.dispatch.id, operator_id: profileId }), "assign rendered")).dispatch.assignment_id;
     const renderedEvents = async () => (await admin.from("operator_assignment_events").select("event_type,evidence_file_id").eq("assignment_id", renderedAssignment).order("created_at")).data;
     const partnerLogin = credentials.get("alliance-partner");
     const renderedEvidence = {};
+    let renderedPage = null;
+    try {
     for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 390, height: 844 }]]) {
       const context = await browser.newContext({ viewport });
       contexts.push(context);
       assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
       const page = await context.newPage();
+      renderedPage = page;
       await page.goto(origin + `/alliance/jobs/${renderedAssignment}`, { waitUntil: "domcontentloaded", timeout: 90000 });
       const panel = page.getByRole("region", { name: "Assignment reporting" });
       if (label === "desktop") {
@@ -313,6 +321,12 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
       await historyList.waitFor({ timeout: 60000 });
       renderedEvidence[label] = await historyList.getByRole("listitem").count();
     }
+    } catch (error) {
+      evidence.allianceRenderedFailure = renderedPage
+        ? { url: renderedPage.url(), text: (await renderedPage.innerText("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 1500) }
+        : null;
+      throw error;
+    }
     const persistedRendered = await renderedEvents();
     assert.deepEqual(persistedRendered.map(e => e.event_type), ["PROGRESS", "EVIDENCE", "ESCALATION", "CORRECTION_REQUESTED", "CORRECTION_RESPONSE"], "rendered actions persisted in order");
     assert.ok(persistedRendered[1].evidence_file_id, "rendered evidence linked to the canonical file row");
@@ -324,6 +338,7 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
       contexts.push(context);
       assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
       const page = await context.newPage();
+      renderedPage = page;
       await page.goto(origin + "/alliance/profile", { waitUntil: "domcontentloaded", timeout: 90000 });
       const contact = page.getByRole("region", { name: "Contact details" });
       await contact.waitFor({ timeout: 60000 });
