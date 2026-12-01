@@ -7,7 +7,7 @@
 // The only fixture is advancing one row's next_send_at (standing in for the backoff interval).
 import assert from "node:assert/strict";
 
-export async function exerciseNotificationDelivery({ browser, origin, admin, credentials, evidence, resend, cronSecret }) {
+export async function exerciseNotificationDelivery({ browser, origin, admin, credentials, accountIds, evidence, resend, cronSecret }) {
   const context = await browser.newContext();
   try {
     const request = context.request;
@@ -53,6 +53,31 @@ export async function exerciseNotificationDelivery({ browser, origin, admin, cre
     const partnerAfter = forPartner.map(n => byId.get(n.id));
     assert.ok(partnerAfter.every(n => n.status !== "sent" && !n.provider_message_id), "revoked partner account is denied at send time");
     assert.ok(!resend.state.sent.some(email => email.to.includes(partnerEmail)), "nothing reached the revoked partner");
+
+    evidence.notificationStage = "professional-send-time";
+    // The professional stage ends with the professional account banned: its queued Matter notices
+    // must not be sent; once the ban is lifted the same rows go out exactly once.
+    let professionalNotices = null;
+    if (credentials.has("professional") && accountIds?.has("professional")) {
+      const professionalEmail = credentials.get("professional").email.toLowerCase();
+      const professionalRows = async () => (await admin.from("notifications")
+        .select("id,status,delivery_status,delivery_attempts,provider_message_id,idempotency_key,deal_id,type,recipient_email")
+        .eq("template_id", "professional_matter_v1").eq("recipient_email", professionalEmail)).data;
+      const queuedForProfessional = await professionalRows();
+      assert.ok(queuedForProfessional.length >= 1, `professional Matter notices queued (${queuedForProfessional.length})`);
+      assert.ok(queuedForProfessional.every(n => n.idempotency_key === `${n.deal_id}:${n.type}:${n.recipient_email}`), "queued on the canonical key");
+      assert.ok(queuedForProfessional.every(n => n.status === "pending" && n.delivery_attempts === 0 && !n.provider_message_id),
+        "banned professional's notices were not sent or claimed");
+      assert.ok(!resend.state.sent.some(email => email.to.includes(professionalEmail)), "nothing reached the banned professional");
+      assert.equal((await admin.auth.admin.updateUserById(accountIds.get("professional"), { ban_duration: "none" })).error, null);
+      assert.equal((await cron()).status(), 200);
+      const released = await professionalRows();
+      assert.ok(released.every(n => n.status === "sent" && n.provider_message_id && n.delivery_attempts === 1), "reinstated professional receives each notice once");
+      for (const n of released) {
+        assert.equal(resend.state.sent.filter(email => email.tags.some(tag => tag.value === n.id)).length, 1, "exactly one provider send per notice");
+      }
+      professionalNotices = { queued: queuedForProfessional.length, deniedWhileBanned: true, sentAfterReinstatement: released.length };
+    }
 
     evidence.notificationStage = "retry";
     assert.equal((await cron()).status(), 200);
@@ -120,6 +145,7 @@ export async function exerciseNotificationDelivery({ browser, origin, admin, cre
     const events = [...new Set(lifecycle.map(n => n.metadata?.event))].sort();
 
     evidence.notificationDelivery = {
+      professional: professionalNotices,
       lifecycle: { notices: lifecycle.length, sent: lifecycleSent.length, events, recipient: "Matter client only", exactlyOnce: true, terminalImmutable: true },
       transport: "loopback synthetic Resend (RESEND_BASE_URL), synthetic recipients only",
       accepted: accepted.length + 1, rejectedThenRecovered: 1, revokedRecipientDenied: forPartner.length,

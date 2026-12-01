@@ -384,7 +384,7 @@ try {
   // Uses the Alliance assignment notifications queued by alliance-operations.
   if (credentials.has("alliance-partner") && runs("alliance-operations") && runs("notification-delivery")) {
     stage = "notification-delivery";
-    await exerciseNotificationDelivery({ browser, origin: appOrigin, admin, credentials, evidence, resend, cronSecret });
+    await exerciseNotificationDelivery({ browser, origin: appOrigin, admin, credentials, accountIds, evidence, resend, cronSecret });
   }
   // Corridor stages use their own Matters, so one failing does not hide the other's result. They run
   // after the professional stage: the public intake limiter is per client address and every stage

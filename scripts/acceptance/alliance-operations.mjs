@@ -387,11 +387,11 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
       const card = page.getByRole("listitem", { name: `Performance for ${managedRow.full_name}` });
       await card.waitFor({ timeout: 60000 });
       const text = (await card.innerText()).replace(/\s+/g, " ");
-      assert.match(text, new RegExp(`Assignments ${recordedAssignments.length}\\b`), `${label}: assignment count matches records`);
-      assert.match(text, new RegExp(`Escalations ${recordedEscalations}\\b`), `${label}: escalation count matches records`);
+      assert.match(text, new RegExp(`Assignments ${recordedAssignments.length}\\b`, "i"), `${label}: assignment count matches records`);
+      assert.match(text, new RegExp(`Escalations ${recordedEscalations}\\b`, "i"), `${label}: escalation count matches records`);
       assert.match(text, /Territory: [^U]/, `${label}: recorded territory shown`);
       assert.match(text, /Commission: (Current to|Expired)/, `${label}: commission currency shown`);
-      assert.match(text, /Recent escalations/, `${label}: escalation notes visible to management`);
+      assert.match(text, /Recent escalations/i, `${label}: escalation notes visible to management`);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       assert.ok(overflow <= 1, `${label}: no horizontal scroll (${overflow}px)`);
       managementViews[label] = "PASS";

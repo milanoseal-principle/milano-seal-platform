@@ -87,15 +87,29 @@ export async function queueProfessionalNotification(
     if (!professionalNotificationAllowed(profile.notification_preference, event)) return { queued: false };
 
     const message = professionalNotificationMessage(event);
+    const recipient = String(profile.email ?? "").trim().toLowerCase();
+    if (!recipient) return { queued: false };
+    const type = `professional_${event}`;
+    // Queued on the canonical delivery path: the dispatcher claims this exact row by its
+    // idempotency key and re-authorizes the professional at send time.
     const { error } = await admin.from("notifications").insert({
       deal_id: dealId,
-      recipient_email: profile.email,
+      recipient_email: recipient,
       channel: "email",
-      type: `professional_${event}`,
+      type,
+      template_id: "professional_matter_v1",
+      template_version: "1",
       subject: message.subject,
       message: message.body,
       status: "pending",
-      metadata: { audience: "professional", professional_profile_id: profileId, matter_reference: deal?.deal_id ?? null },
+      provider: "resend",
+      delivery_status: "pending",
+      delivery_attempts: 0,
+      idempotency_key: `${dealId}:${type}:${recipient}`,
+      correlation_id: dealId,
+      queued_at: new Date().toISOString(),
+      metadata: { audience: "professional", professional_profile_id: profileId, matter_reference: deal?.deal_id ?? null,
+        evidence_scope: "provider_acceptance_only", final_delivery_proven: false },
     });
     return { queued: !error };
   } catch {
