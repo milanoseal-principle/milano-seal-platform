@@ -216,6 +216,26 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const refreshed = await json(await partner.get(origin + "/api/alliance/jobs", { maxRedirects: 0 }), "partner jobs after completion");
     assert.ok(JSON.stringify(refreshed).includes(assignmentId), "completed assignment stays visible to its partner");
 
+    evidence.allianceStage = "partner-performance-records";
+    const { data: ownAssignments } = await admin.from("operator_assignments").select("assignment_status").eq("operator_id", profileId);
+    const managed = await json(await founderAdmin.get(origin + `/api/admin/operators/${profileId}/performance`, { maxRedirects: 0 }), "management performance");
+    const perf = managed.performance;
+    assert.equal(perf.assignments_total.value, ownAssignments.length, "performance counts persisted assignments");
+    assert.equal(perf.completed.value, ownAssignments.filter(a => a.assignment_status === "completed").length);
+    assert.equal(perf.completed.status, "ACTUAL");
+    assert.deepEqual([perf.escalations.value, perf.corrections_requested.value, perf.corrections_answered.value, perf.evidence_submissions.value], [1, 1, 1, 1],
+      "event figures match the persisted history");
+    assert.equal(perf.median_completion_hours.status, "ACTUAL");
+    const coordinatorView = await json(await operator.get(origin + `/api/admin/operators/${profileId}/performance`, { maxRedirects: 0 }), "coordinator performance view");
+    assert.deepEqual(coordinatorView.performance, perf, "management views agree");
+    const ownPerf = await json(await partner.get(origin + "/api/alliance/me/performance", { maxRedirects: 0 }), "partner own performance");
+    assert.deepEqual(ownPerf.performance, perf, "partner sees its own records");
+    const partnerProbe = await partner.get(origin + `/api/admin/operators/${profileId}/performance`, { maxRedirects: 0 });
+    assert.ok([302, 303, 307, 401, 403].includes(partnerProbe.status()), `partner denied management performance (${partnerProbe.status()})`);
+    const otherPerf = await other.get(origin + "/api/alliance/me/performance", { maxRedirects: 0 });
+    const otherOwn = otherPerf.status() === 200 ? (await otherPerf.json()).performance : null;
+    assert.ok(otherOwn === null || (otherOwn.escalations.value === 0 && otherOwn.completed.value === 0), `other partner sees none of this partner's records (${otherPerf.status()})`);
+
     evidence.allianceStage = "credential-verification-authority";
     const coordinatorVerify = await partner.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { identity_verified: true } });
     assert.equal(coordinatorVerify.status(), 403, "partner cannot verify credentials");
@@ -292,7 +312,8 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
         "accept → start → complete via API", "open correction blocks completion", "completion replay rejected", "completed assignment visible"],
       operatorReview: ["request correction", "acknowledge", "partner cannot review"],
       notifications: `${allianceNotes.length} queued to partner/assigner only, pending (not delivered)`,
-      activity: "5 canonical-UUID activity rows",
+      activity: "6 canonical-UUID activity rows",
+      performance: "ACTUAL counts from persisted assignments/events; management and own-partner views agree; partner denied management view; other partner isolated",
       credentialVerification: "admin-level only (partner and execution coordinator denied)",
       suspension: "suspended partner cannot accept; eligibility re-evaluated with blocker",
       commissionVerification: "public application; partner denied; invalid status rejected; admin review persisted",
