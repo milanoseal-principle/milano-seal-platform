@@ -87,7 +87,40 @@ export async function exerciseNotificationDelivery({ browser, origin, admin, cre
     assert.deepEqual([bounced.delivery_status, bounced.error_classification], ["bounced", "bounce"], "bounce recorded as delivery truth");
     assert.equal(resend.state.unauthorized, 0, "the app always authenticated to the provider");
 
+    evidence.notificationStage = "matter-lifecycle";
+    // Canonical Matter lifecycle notifications produced by the earlier stages' state transitions,
+    // dispatched by the same cron (no fixture): mapping, recipient, idempotency, exactly-once send.
+    assert.equal((await cron()).status(), 200);
+    const { data: lifecycle, error: lifecycleError } = await admin.from("notifications")
+      .select("id,deal_id,recipient_email,type,status,delivery_status,provider_message_id,idempotency_key,delivery_attempts,metadata")
+      .eq("template_id", "canonical_matter_lifecycle_v1");
+    assert.equal(lifecycleError, null);
+    assert.ok(lifecycle.length >= 3, `lifecycle notifications queued from canonical state events (${lifecycle.length})`);
+    const lifecycleMatters = [...new Set(lifecycle.map(n => n.deal_id))];
+    const { data: lifecycleDeals } = await admin.from("deals").select("id,email").in("id", lifecycleMatters);
+    const emailOf = new Map(lifecycleDeals.map(d => [d.id, String(d.email ?? "").trim().toLowerCase()]));
+    const stateEventIds = lifecycle.map(n => n.metadata?.state_event_id).filter(Boolean);
+    const { data: stateEvents } = await admin.from("matter_state_events").select("id,matter_id").in("id", stateEventIds);
+    const stateMatter = new Map(stateEvents.map(e => [e.id, e.matter_id]));
+    for (const n of lifecycle) {
+      assert.equal(n.recipient_email, emailOf.get(n.deal_id), "lifecycle notice addressed only to the Matter's own client");
+      assert.equal(n.idempotency_key, `${n.deal_id}:${n.type}:${n.recipient_email}`, "idempotency key binds Matter, event and recipient");
+      if (n.metadata?.state_event_id) assert.equal(stateMatter.get(n.metadata.state_event_id), n.deal_id, "mapped to a state event of the same Matter");
+      const sends = resend.state.sent.filter(email => email.tags.some(tag => tag.value === n.id)).length;
+      assert.ok(sends <= 1, `lifecycle notice sent at most once (${sends})`);
+      if (n.status === "sent") assert.ok(n.provider_message_id && sends === 1, "a sent lifecycle notice has exactly one provider acceptance");
+    }
+    assert.equal(new Set(lifecycle.map(n => n.idempotency_key)).size, lifecycle.length, "no duplicate lifecycle notices");
+    const lifecycleSent = lifecycle.filter(n => n.status === "sent");
+    assert.ok(lifecycleSent.length >= 1, "lifecycle notices reached the provider");
+    const terminal = lifecycleSent[0];
+    assert.equal((await webhook(resend.signedEvent("email.delivered", terminal.provider_message_id))).status(), 200);
+    const rewrite = await admin.from("notifications").update({ delivery_status: "bounced" }).eq("id", terminal.id);
+    assert.ok(rewrite.error, "delivered lifecycle history cannot be rewritten even with the service role");
+    const events = [...new Set(lifecycle.map(n => n.metadata?.event))].sort();
+
     evidence.notificationDelivery = {
+      lifecycle: { notices: lifecycle.length, sent: lifecycleSent.length, events, recipient: "Matter client only", exactlyOnce: true, terminalImmutable: true },
       transport: "loopback synthetic Resend (RESEND_BASE_URL), synthetic recipients only",
       accepted: accepted.length + 1, rejectedThenRecovered: 1, revokedRecipientDenied: forPartner.length,
       deliveryTruth: ["delivered (signed)", "duplicate event idempotent", "forged refused", "terminal immutable", "bounced"],

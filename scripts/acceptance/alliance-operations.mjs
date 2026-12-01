@@ -367,6 +367,51 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
       multipart: { kind: "evidence", note: "not mine", file: { name: "x.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF") } } });
     assert.equal(evidenceProbe.status(), 404, "other partner cannot upload evidence to this assignment");
     evidence.allianceRendered = { desktop: "accept, progress (with empty-note validation), evidence upload, escalation", mobile: "correction banner, correction response, profile contact maintenance, read-only coverage, own performance, no horizontal scroll", reload: "PASS" };
+
+    evidence.allianceStage = "rendered-management-performance";
+    const { data: managedRow } = await admin.from("operator_profiles").select("full_name").eq("id", profileId).single();
+    const { data: recordedAssignments } = await admin.from("operator_assignments").select("assignment_status").eq("operator_id", profileId);
+    const { count: recordedEscalations } = await admin.from("operator_assignment_events").select("id", { count: "exact", head: true })
+      .eq("operator_id", profileId).eq("event_type", "ESCALATION");
+    const managementViews = {};
+    for (const [label, login, viewport] of [
+      ["founder-desktop", credentials.get("release-founder"), { width: 1440, height: 900 }],
+      ["administrator-mobile", credentials.get("administrator"), { width: 390, height: 844 }],
+    ]) {
+      const context = await browser.newContext({ viewport });
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: login, maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      renderedPage = page;
+      await page.goto(origin + "/dashboard/alliance/performance", { waitUntil: "domcontentloaded", timeout: 90000 });
+      const card = page.getByRole("listitem", { name: `Performance for ${managedRow.full_name}` });
+      await card.waitFor({ timeout: 60000 });
+      const text = (await card.innerText()).replace(/\s+/g, " ");
+      assert.match(text, new RegExp(`Assignments ${recordedAssignments.length}\\b`), `${label}: assignment count matches records`);
+      assert.match(text, new RegExp(`Escalations ${recordedEscalations}\\b`), `${label}: escalation count matches records`);
+      assert.match(text, /Territory: [^U]/, `${label}: recorded territory shown`);
+      assert.match(text, /Commission: (Current to|Expired)/, `${label}: commission currency shown`);
+      assert.match(text, /Recent escalations/, `${label}: escalation notes visible to management`);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 1, `${label}: no horizontal scroll (${overflow}px)`);
+      managementViews[label] = "PASS";
+    }
+    {
+      const context = await browser.newContext();
+      contexts.push(context);
+      assert.equal((await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: credentials.get("operator"), maxRedirects: 0 })).status(), 200);
+      const page = await context.newPage();
+      await page.goto(origin + "/dashboard/alliance/performance", { waitUntil: "domcontentloaded", timeout: 90000 });
+      await page.getByText("Partner performance is limited to founders and administrators.").waitFor({ timeout: 60000 });
+      assert.equal(await page.getByRole("list", { name: "Partner performance" }).count(), 0, "coordinator sees no partner records");
+      const partnerContext = await browser.newContext();
+      contexts.push(partnerContext);
+      assert.equal((await partnerContext.request.post(origin + "/api/auth/login", { headers: { origin }, data: partnerLogin, maxRedirects: 0 })).status(), 200);
+      const partnerPage = await partnerContext.newPage();
+      const response = await partnerPage.goto(origin + "/dashboard/alliance/performance", { waitUntil: "domcontentloaded", timeout: 90000 });
+      assert.ok(!partnerPage.url().includes("/dashboard/alliance/performance") || (response && response.status() >= 400), `partner cannot open the management view (${partnerPage.url()})`);
+    }
+    evidence.allianceManagementRendered = { ...managementViews, coordinatorDenied: "PASS", partnerDenied: "PASS" };
     evidence.allianceStage = "suspension";
     assert.equal((await founderAdmin.patch(origin + `/api/admin/operators/${profileId}`, { headers: { origin }, data: { onboarding_status: "suspended" } })).status(), 200);
     const suspendedAccept = await post(partner, `/api/alliance/jobs/${secondAssigned.assignment_id}/action`, { action: "accept" });

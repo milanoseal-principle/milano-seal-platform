@@ -28,6 +28,7 @@ const NAV: MilanoOSNavItem[] = [
   { href: "/dashboard/intelligence/freshness", label: "Freshness", icon: "activity", group: "Corridor", hint: "Authority intelligence freshness" },
   { href: "/dashboard/alliance/ron-coverage", label: "RON Coverage", icon: "compass", group: "Corridor", hint: "State coverage and notary credential readiness" },
   { href: "/dashboard/alliance/quality", label: "Alliance Capacity", icon: "handshake", group: "Corridor", hint: "Partner quality and capacity evidence" },
+  { href: "/dashboard/alliance/performance", label: "Alliance Performance", icon: "handshake", group: "Corridor", hint: "Recorded partner outcomes, corrections and escalations" },
 
   { href: "/dashboard/command-center", label: "Command Center", icon: "compass", group: "Intelligence", hint: "Operator intelligence" },
   { href: "/dashboard/notifications", label: "Notifications", icon: "activity", group: "Intelligence", hint: "Action and exception truth" },
