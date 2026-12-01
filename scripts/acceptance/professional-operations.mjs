@@ -4,7 +4,8 @@
 // Fixture: linking the profile to the synthetic professional account stands in for
 // accepting the activation email invite, which a mail-less disposable stack cannot deliver.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 
 export async function exerciseProfessionalOperations({ browser, origin, admin, matterId, credentials, accountIds, evidence, users }) {
   const contexts = [];
@@ -89,6 +90,57 @@ export async function exerciseProfessionalOperations({ browser, origin, admin, m
     const otherSession = await session({ email: otherEmail, password: otherPassword });
     const otherList = JSON.stringify(await (await otherSession.get(origin + "/api/professional/matters", { maxRedirects: 0 })).json());
     assert.ok(!otherList.includes(referred[0].deal_id), "cross-professional isolation");
+
+    evidence.professionalStage = "secure-document-submission";
+    for (const bucket of ["documents", "deal-documents"]) {
+      const created = await admin.storage.createBucket(bucket, { public: false });
+      assert.ok(!created.error || /exist/i.test(created.error.message), `bucket ${bucket}`);
+    }
+    const pdf = async text => {
+      const doc = await PDFDocument.create();
+      doc.addPage([612, 792]).drawText(text, { x: 72, y: 700, size: 12, font: await doc.embedFont(StandardFonts.Helvetica) });
+      return Buffer.from(await doc.save({ useObjectStreams: false }));
+    };
+    const docsPath = `/api/professional/matters/${referred[0].id}/documents`;
+    const uploadAs = (s, bytes, extra = {}, type = "application/pdf") => s.post(origin + docsPath, { headers: { origin }, maxRedirects: 0,
+      multipart: { file: { name: "client-poa.pdf", mimeType: type, buffer: bytes }, label: "Client power of attorney (draft)", ...extra } });
+    const firstBytes = await pdf("SYNTHETIC PROFESSIONAL SUBMISSION - NOT A LEGAL DOCUMENT");
+    assert.equal((await uploadAs(otherSession, firstBytes)).status(), 404, "another professional cannot submit to this Matter");
+    assert.equal((await uploadAs(anonymous, firstBytes)).status(), 401, "anonymous submission refused");
+    assert.equal((await uploadAs(professional, Buffer.from("not a pdf"), {}, "text/plain")).status(), 415, "unsupported type refused");
+    const first = await uploadAs(professional, firstBytes);
+    assert.equal(first.status(), 201, `professional submission → ${first.status()}`);
+    const firstBody = await first.json();
+    assert.equal(firstBody.sha256, createHash("sha256").update(firstBytes).digest("hex"), "exact file hash recorded");
+    const stored = (await admin.from("document_versions").select("matter_id,stage,approval_status,storage_path,metadata").eq("id", firstBody.version_id).single()).data;
+    assert.deepEqual([stored.matter_id, stored.stage, stored.approval_status], [referred[0].id, "intake_upload", "pending_review"]);
+    assert.equal(stored.metadata.source, "professional");
+    const publicUrl = admin.storage.from("documents").getPublicUrl(stored.storage_path).data.publicUrl;
+    assert.notEqual((await fetch(publicUrl)).status, 200, "stored privately (no public object URL)");
+    const custodyEvents = (await admin.from("custody_ledger").select("event,metadata").eq("deal_id", referred[0].id).eq("event", "DOC_RECEIVED")).data;
+    assert.ok(custodyEvents.some(e => e.metadata?.document_version_id === firstBody.version_id), "custody records the submission");
+    const custodyPath = `/api/dashboard/custody/${referred[0].id}`;
+    const review = (s, action, versionId, hash, reason) => s.post(origin + custodyPath, { headers: { origin }, maxRedirects: 0,
+      data: { action, version_id: versionId, expected_sha256: hash, reason } });
+    assert.ok((await review(professional, "reject", firstBody.version_id, firstBody.sha256, "Professional cannot review its own work")).status() >= 400, "professional cannot review");
+    assert.equal((await uploadAs(professional, await pdf("SECOND"), { replaces_version_id: firstBody.version_id })).status(), 409, "only a rejected submission can be corrected");
+    assert.equal((await review(founderAdmin, "reject", firstBody.version_id, "0".repeat(64), "Wrong hash cannot be rejected")).status(), 409, "decision bound to exact bytes");
+    assert.equal((await review(founderAdmin, "reject", firstBody.version_id, firstBody.sha256, "Unsigned draft; please submit the executed original")).status(), 200, "operator rejection");
+    const correctedBytes = await pdf("SYNTHETIC CORRECTED PROFESSIONAL SUBMISSION - NOT A LEGAL DOCUMENT");
+    assert.equal((await uploadAs(otherSession, correctedBytes, { replaces_version_id: firstBody.version_id })).status(), 404, "another professional cannot correct");
+    const corrected = await uploadAs(professional, correctedBytes, { replaces_version_id: firstBody.version_id });
+    assert.equal(corrected.status(), 201, `corrected submission → ${corrected.status()}`);
+    const correctedBody = await corrected.json();
+    assert.equal(correctedBody.corrected, true);
+    assert.equal((await admin.from("document_versions").select("parent_version_id").eq("id", correctedBody.version_id).single()).data.parent_version_id, firstBody.version_id, "version lineage");
+    assert.equal((await review(founderAdmin, "approve", correctedBody.version_id, correctedBody.sha256, "Synthetic acceptance founder review of the corrected submission")).status(), 200);
+    const history = await (await professional.get(origin + docsPath, { maxRedirects: 0 })).json();
+    assert.deepEqual(history.submissions.map(row => row.approval_status), ["rejected", "approved"], "submission history persists");
+    assert.ok(!JSON.stringify(history).includes("storage_path") && !JSON.stringify(history).includes("professional/"), "no storage paths exposed");
+    assert.equal((await otherSession.get(origin + docsPath, { maxRedirects: 0 })).status(), 404, "cross-professional history denied");
+    const { data: submissionActivity } = await admin.from("activity_logs").select("action").eq("deal_id", referred[0].id).eq("action", "professional_document_submitted");
+    assert.equal(submissionActivity.length, 2, "audit correlation for both submissions");
+    evidence.professionalDocuments = "SUBMIT_REJECT_CORRECT_APPROVE";
 
     evidence.professionalStage = "handoff-link";
     const handoff = await post(professional, "/api/professional/handoff", { destination_country: "Italy", document_type: "Power of Attorney" });

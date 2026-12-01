@@ -48,7 +48,7 @@ It protects the production-critical Milano Seal client, operator, payment, intak
 
 ## Application Route Inventory
 
-748 source files (411 pages and 337 handlers).
+749 source files (411 pages and 338 handlers).
 The source path identifies each record. Handler methods list explicit exports, including named re-exports. Next.js may supply implicit methods.
 Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, full records in `lib/routes/routeInventory.generated.json`): L0 discovered; L1 registered with an access classification, which is not certification; L2–L6 only from approved, source-bound evidence in `lib/routes/routeCertificationEvidence.json`.
 
@@ -377,6 +377,7 @@ Evidence levels come from the route registry (`lib/routes/routeRegistry.ts`, ful
 | `/api/pricing/request/upload` | API | POST | `app/api/pricing/request/upload/route.ts` | L1 |
 | `/api/professional/account` | API | GET, PATCH | `app/api/professional/account/route.ts` | L1 |
 | `/api/professional/handoff` | API | POST | `app/api/professional/handoff/route.ts` | L1 |
+| `/api/professional/matters/[id]/documents` | API | GET, POST | `app/api/professional/matters/[id]/documents/route.ts` | L1 |
 | `/api/professional/matters` | API | GET, POST | `app/api/professional/matters/route.ts` | L1 |
 | `/api/professional/profile` | API | POST | `app/api/professional/profile/route.ts` | L1 |
 | `/api/public/payment-status` | API | GET | `app/api/public/payment-status/route.ts` | L1 |
