@@ -106,8 +106,12 @@ function LayerControl({ active, setActive, flyTarget }: LayerControlProps) {
   useEffect(() => {
     const controller = new AbortController();
     fetch("/world.geojson", { signal: controller.signal })
-      .then((r) => r.json())
+      .then(response => {
+        if (!response.ok) throw new Error(`World geometry request failed (${response.status})`);
+        return response.json();
+      })
       .then((data: GeoJSON.FeatureCollection) => {
+        if (controller.signal.aborted) return;
         if (geoLayerRef.current) map.removeLayer(geoLayerRef.current);
         const layer = L.geoJSON(data, {
           style: (feature) => {
@@ -137,6 +141,9 @@ function LayerControl({ active, setActive, flyTarget }: LayerControlProps) {
         });
         layer.addTo(map);
         geoLayerRef.current = layer;
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) console.error("World geometry unavailable", error);
       });
     return () => {
       controller.abort();

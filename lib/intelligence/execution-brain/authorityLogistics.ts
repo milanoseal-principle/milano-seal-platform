@@ -112,6 +112,7 @@ export interface LogisticsMatterFacts {
   apostilleRequired: boolean | null;
   releaseFrozen: boolean | null;
   isPaidAndReleased: boolean | null;
+  currentFinancialClearance?: boolean;
 }
 
 export type LegGateCode =
@@ -158,6 +159,7 @@ const isActive = (leg: Pick<ShipmentLegRow, "custody_status">) => leg.custody_st
 /** Canonical final-payment evidence: the Matter state machine only reaches
  * final_payment_confirmed (and later) with a confirmed Wise final payment. */
 export function finalPaymentSatisfied(matter: LogisticsMatterFacts): boolean {
+  if (matter.currentFinancialClearance !== undefined) return matter.currentFinancialClearance;
   if (matter.isPaidAndReleased === true) return true;
   if (!matter.state || NON_PROGRESS_STATES.has(matter.state)) return false;
   return stateIndex(matter.state) >= stateIndex("final_payment_confirmed");
@@ -173,6 +175,7 @@ export function finalPaymentSatisfied(matter: LogisticsMatterFacts): boolean {
 /** Canonical release gate: a recorded governed release (or a design state at/after ready_for_release), never frozen. */
 export function releaseGateSatisfied(matter: LogisticsMatterFacts): boolean {
   if (matter.releaseFrozen === true) return false;
+  if (matter.currentFinancialClearance !== undefined) return matter.isPaidAndReleased === true;
   if (matter.isPaidAndReleased === true) return true;
   if (!matter.state || NON_PROGRESS_STATES.has(matter.state)) return false;
   return stateIndex(matter.state) >= stateIndex("ready_for_release");
