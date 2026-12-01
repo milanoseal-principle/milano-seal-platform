@@ -90,6 +90,36 @@ export async function exerciseAllianceOperations({ browser, origin, admin, matte
     const ready = await json(await post(founderAdmin, `/api/admin/operators/${profileId}/eligibility`), "eligibility after qualification");
     assert.deepEqual([ready.eligible, ready.blockers], [true, []], "eligible only after governed verification");
 
+    evidence.allianceStage = "coverage-enforcement";
+    const assign = () => post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId });
+    const { data: coverageMatter } = await admin.from("deals").select("execution_truth").eq("id", matterId).single();
+    const truth = coverageMatter.execution_truth ?? {};
+    if (!/,\s*(FL|Florida)$|^(FL|Florida)$/i.test(String(truth.execution_location ?? truth.notary_jurisdiction ?? truth.signer_location ?? ""))) {
+      const uncovered = await assign();
+      assert.equal(uncovered.status(), 403);
+      assert.ok((await uncovered.json()).blockers.includes("EXECUTION_JURISDICTION_UNRESOLVED"), "unresolved execution jurisdiction refuses assignment");
+      const facts = { document_type: "affidavit", destination_country: "United States", origin_state: "Florida", document_count: 1, signer_count: 1 };
+      await json(await post(operator, `/api/dashboard/matters/${matterId}/execution-review`, {
+        execution_truth: { notarization_requirement: "required", authentication_requirement: "not_required", execution_method: "mobile",
+          notarial_act: "acknowledgment", signer_location: "Tampa, Florida", execution_location: "Tampa, Florida" },
+        review: { ...facts, witness_count: 0, document_reviewed: true, signer_reviewed: true, witness_reviewed: true, eligibility_reviewed: true,
+          reason: "Synthetic mobile execution review for Alliance coverage" },
+      }), "execution review for coverage");
+    }
+    const noCommission = await assign();
+    assert.equal(noCommission.status(), 403);
+    assert.deepEqual((await noCommission.json()).blockers, ["COMMISSION_EXPIRATION_UNVERIFIED"], "unverified commission refuses notarial assignment");
+    assert.equal((await patchProfile(operator, { notary_commission_expires: "2030-01-01T00:00:00Z" })).status(), 403, "coordinator cannot record commission data");
+    assert.equal((await patchProfile(founderAdmin, { secondary_states: ["Atlantis"] })).status(), 422, "unknown territory refused");
+    assert.equal((await patchProfile(founderAdmin, { notary_commission_expires: "2020-01-01T00:00:00Z" })).status(), 200);
+    const expired = await assign();
+    assert.equal(expired.status(), 403);
+    assert.deepEqual((await expired.json()).blockers, ["COMMISSION_EXPIRED"], "expired commission refuses assignment");
+    assert.equal((await patchProfile(founderAdmin, { notary_commission_expires: "2030-01-01T00:00:00Z", secondary_states: ["GA"] })).status(), 200);
+    const { count: stillNone } = await admin.from("operator_assignments").select("id", { count: "exact", head: true }).eq("operator_id", profileId);
+    assert.equal(stillNone, 0, "no assignment written by refused attempts");
+    evidence.allianceCoverage = "ENFORCED";
+
     evidence.allianceStage = "partner-assignment-lifecycle";
     const assigned = await json(await post(founderAdmin, "/api/dispatch/assign", { dispatch_id: dispatchId, operator_id: profileId }), "assign eligible partner");
     const assignmentId = assigned.dispatch.assignment_id;
