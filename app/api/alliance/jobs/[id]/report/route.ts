@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAlliancePartnerSession } from "@/lib/alliance/partnerRequest";
+import { requireAllianceAssignmentAccess } from "@/lib/alliance/partnerRequest";
 import { assignmentErrorResponse } from "@/lib/alliance/assignmentReportErrors";
 import { isUuid, sameOrigin } from "@/lib/va/taskTransitionErrors";
 import { logActivity } from "@/lib/activity";
@@ -10,7 +10,7 @@ const KINDS = new Set(["progress", "evidence", "correction_response", "escalatio
 
 // GET — the partner's own reporting history on one of its assignments (persists across reloads).
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const context = await requireAlliancePartnerSession();
+  const context = await requireAllianceAssignmentAccess();
   if ("error" in context) return context.error;
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "ASSIGNMENT_NOT_FOUND" }, { status: 404 });
@@ -31,7 +31,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 // POST — report progress, submit evidence (a document on the same Matter) or answer a correction.
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!sameOrigin(req)) return NextResponse.json({ error: "SAME_ORIGIN_REQUIRED" }, { status: 403 });
-  const context = await requireAlliancePartnerSession();
+  const context = await requireAllianceAssignmentAccess();
   if ("error" in context) return context.error;
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "ASSIGNMENT_NOT_FOUND" }, { status: 404 });

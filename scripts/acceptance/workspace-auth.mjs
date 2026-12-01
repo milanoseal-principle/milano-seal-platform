@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { exerciseCommercialCheckout } from "./commercial-checkout.mjs";
+import { exerciseAccountGovernance } from "./account-governance.mjs";
 import { exerciseVaTaskLifecycle } from "./va-task-lifecycle.mjs";
 import { exerciseRevokedAccountDenial } from "./revoked-account-denial.mjs";
 import { exerciseAllianceOperations } from "./alliance-operations.mjs";
@@ -14,7 +15,6 @@ import { exerciseItalyFulfillment } from "./italy-fulfillment.mjs";
 import { exerciseItalyJourney, startSyntheticShippo } from "./italy-journey.mjs";
 import { startSyntheticResend } from "./synthetic-resend.mjs";
 import { exerciseNotificationDelivery } from "./notification-delivery.mjs";
-import { exerciseAccountGovernance } from "./account-governance.mjs";
 import { chromium } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 
@@ -357,6 +357,12 @@ try {
   users.push(releaseUser.data.user.id);
   credentials.set("release-founder", { email: releaseEmail, password: releasePassword });
   accountIds.set("release-founder", releaseUser.data.user.id);
+  if (credentials.has("administrator") && runs("account-governance")) {
+    stage = "account-governance";
+    await exerciseAccountGovernance({
+      browser, origin: appOrigin, apiOrigin: dbOrigin.origin, admin, credentials, accountIds, evidence, users,
+    });
+  }
   // The development commercial stage asserts global founder-portfolio totals for its own Matter,
   // so it runs before corridor stages add their own accepted obligations and collections.
   if (appMode !== "production" && runs("commercial-checkout")) {
@@ -402,10 +408,6 @@ try {
     stage = corridorFailures.map(failure => failure.name).join("+");
     throw corridorFailures[0].error;
   }
-  if (credentials.has("administrator") && runs("account-governance")) {
-    stage = "account-governance";
-    await exerciseAccountGovernance({ browser, origin: appOrigin, admin, credentials, evidence, namespace, users, sql });
-  }
   if (!commercialOnly && runs("revoked-account-denial")) {
     stage = "revoked-account-denial";
     await exerciseRevokedAccountDenial({ browser, origin: appOrigin, admin, matterId, evidence, namespace, sql, users });
@@ -446,7 +448,7 @@ try {
   }
   // VA lifecycle and replacement-review browser steps carry only HTTP statuses,
   // selectors and synthetic text, never credentials.
-  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || stage === "notification-delivery" || stage === "account-governance" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
+  if ((stage === "va-task-lifecycle" || stage === "revoked-account-denial" || stage === "alliance-operations" || stage === "professional-operations" || evidence.commercialStage === "replacement-review-browser") && error instanceof Error) {
     evidence.failureMessage = error.message.split("\n")[0].slice(0, 300);
   }
   process.exitCode = 1;

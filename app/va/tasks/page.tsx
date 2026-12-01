@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { requireVAAccess } from "@/lib/vaAuth";
+import { requireVAAccess, isVASupervisorRole } from "@/lib/vaAuth";
 import { VATaskQueue } from "@/components/va/VATaskQueue";
 import { VADailyCompletionTracker } from "@/components/va/VADailyCompletionTracker";
 import { VAEscalationQueue } from "@/components/va/VAEscalationQueue";
@@ -22,7 +22,7 @@ export default async function VATasksPage() {
         </p>
       </div>
 
-      <VADailyCompletionTracker />
+      <VADailyCompletionTracker supervisor={isVASupervisorRole(role)} />
       <VATaskQueue />
       <VAEscalationQueue />
     </div>

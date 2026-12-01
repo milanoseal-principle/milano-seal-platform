@@ -471,20 +471,49 @@ async function main(){
     await assert.rejects(assignOn(db,g),/COMMISSION_EXPIRED/,'later assignments see the expiry');return {serialized:true};
    }finally{await a.end().catch(()=>{});await b.end().catch(()=>{});}});
 
-  // Account governance (migration 188), run last because it demotes the harness founder: two
-  // founders demoting each other at once must leave exactly one active founder.
-  await scenario('ACCOUNT_MUTUAL_FOUNDER_DEMOTION',['ACCOUNT-GOVERNANCE'],'two founders demote each other concurrently; one founder must remain',async()=>{
-   const founder=async()=>{const id=randomUUID();await db.query("insert into auth.users(id,email,raw_app_meta_data) values($1,$2,'{\"role\":\"founder_admin\"}')",[id,'p23-founder-'+id.slice(0,8)+'@example.invalid']);return id;};
-   const a=await founder(),b=await founder();
-   await db.query("select govern_account($1,$2,'admin_operator',null,'P23 harness founder retired for the race')",[a,operator]);
-   const others=Number((await db.query("select count(*) n from auth.users where raw_app_meta_data->>'role' in ('founder','founder_admin','owner') and coalesce(raw_app_meta_data->>'disabled','false')<>'true' and id not in ($1,$2)",[a,b])).rows[0].n);
-   assert.equal(others,0,'exactly two active founders before the race');
-   const r=await raceIn(2,(c,i)=>c.query("select govern_account($1,$2,'admin_operator',null,'P23 concurrent founder demotion')",i===0?[a,b]:[b,a]));
-   const s=summary(r.results);
-   const active=Number((await db.query("select count(*) n from auth.users where id in ($1,$2) and raw_app_meta_data->>'role'='founder_admin'",[a,b])).rows[0].n);
-   assert.equal(active,1,'exactly one founder remains');assert.equal(s.committed,1,'exactly one demotion commits');
-   const events=Number((await db.query("select count(*) n from account_governance_events where target_id in ($1,$2)",[a,b])).rows[0].n);
-   assert.equal(events,1,'one history entry');return out(r);});
+  await scenario('ACCOUNT_GOVERNANCE_MUTUAL_FOUNDER_DEMOTION',
+   ['ACCOUNT-AUTHORITY', 'LAST-FOUNDER', 'AUDIT'],
+   'two founders attempt to demote one another concurrently', async () => {
+    const privileges = await db.query(`
+     select has_function_privilege('anon','public.review_sign_in_accounts(uuid,uuid,uuid)','execute') anon_read,
+            has_function_privilege('authenticated','public.govern_sign_in_account(uuid,uuid,text,boolean,text,boolean,text)','execute') authenticated_write,
+            has_table_privilege('service_role','public.sign_in_account_governance_history','update,delete,truncate') mutable_history
+    `);
+    assert.deepEqual(privileges.rows[0], { anon_read: false, authenticated_write: false, mutable_history: false });
+    const founders = [randomUUID(), randomUUID()];
+    await db.query(
+     "insert into auth.users(id,raw_app_meta_data) values($1,$3),($2,$3)",
+     [...founders, { role: 'founder_admin' }],
+    );
+    const demote = (connection, index) => connection.query(
+     "select govern_sign_in_account($1,$2,'founder_admin',false,'operator',false,'P23 mutual demotion') result",
+     [founders[index], founders[1 - index]],
+    );
+    const result = await raceIn(2, demote);
+    const winner = result.results.findIndex(entry => entry.ok);
+    assert.notEqual(winner, -1, 'one request must commit');
+    assert.equal(result.results[1 - winner].code, '42501', 'waiting actor lost authority');
+    assert.equal(result.results[winner].value.rows[0].result.changed, true);
+
+    const standing = await db.query(
+     "select id, raw_app_meta_data->>'role' as role from auth.users where id = any($1)",
+     [founders],
+    );
+    assert.equal(standing.rows.filter(row => row.role === 'founder_admin').length, 1);
+    assert.equal(standing.rows.find(row => row.role === 'founder_admin').id, founders[winner]);
+    await assert.rejects(demote(db, 1 - winner), /ACCOUNT_GOVERNANCE_FORBIDDEN/);
+    assert.deepEqual((await demote(db, winner)).rows[0].result, { changed: false });
+    const audit = await db.query(
+     'select id, actor_id, account_id from sign_in_account_governance_history where account_id = any($1)',
+     [founders],
+    );
+    assert.deepEqual(audit.rows, [{
+     id: result.results[winner].value.rows[0].result.auditId,
+     actor_id: founders[winner],
+     account_id: founders[1 - winner],
+    }]);
+    return out(result);
+   });
 
   await db.query("select count(*) from p23_concurrency_marker where run_id=$1",[report.run_id]).then(x=>assert.equal(Number(x.rows[0].count),1));
   await coord.end();

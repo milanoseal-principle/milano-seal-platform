@@ -1,112 +1,105 @@
-// Administrator account, role and status management against the disposable stack, through
-// /api/admin/accounts and govern_account (migration 188) on the real Supabase auth schema.
-// Targets are synthetic accounts provisioned here. The last-founder rule is covered by the isolated
-// database test (this stack holds several founders by construction).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
-export async function exerciseAccountGovernance({ browser, origin, admin, credentials, evidence, namespace, users, sql }) {
+export async function exerciseAccountGovernance({ browser, origin, admin, credentials, accountIds, evidence, users, apiOrigin }) {
+  const path = "/api/admin/accounts";
+  const dashboard = "/dashboard/admin/accounts";
+  const subject = { email: `governance.${randomUUID()}@example.invalid`, password: randomUUID() };
+  const created = await admin.auth.admin.createUser({
+    ...subject, email_confirm: true, app_metadata: { role: "operator" },
+  });
+  assert.ok(created.data.user?.id, "Disposable account provisioning failed");
+  const account = created.data.user.id;
+  users.push(account);
+
   const contexts = [];
-  const signIn = async ({ email, password }) => {
-    const context = await browser.newContext();
+  async function contextFor(viewport) {
+    const context = await browser.newContext({ viewport, serviceWorkers: "block" });
     contexts.push(context);
-    const response = await context.request.post(origin + "/api/auth/login", { headers: { origin }, data: { email, password }, maxRedirects: 0 });
-    return { session: context.request, status: response.status() };
-  };
-  const provision = async (label, role) => {
-    const email = `${label}.${namespace}@example.invalid`;
-    const password = randomUUID();
-    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true, app_metadata: { role } });
-    assert.ok(created.data.user?.id, `provision ${label}`);
-    users.push(created.data.user.id);
-    return { id: created.data.user.id, email, password };
-  };
-  const change = (session, id, data) => session.post(origin + `/api/admin/accounts/${id}`, { headers: { origin }, data, maxRedirects: 0 });
-  const metadata = async id => (await admin.auth.admin.getUserById(id)).data.user.app_metadata;
+    await context.route("**/*", route => {
+      const target = new URL(route.request().url()).origin;
+      return target === origin || target === apiOrigin ? route.continue() : route.abort();
+    });
+    return context;
+  }
+  async function signIn(context, accountCredentials) {
+    const response = await context.request.post(origin + "/api/auth/login", {
+      headers: { origin }, data: accountCredentials, maxRedirects: 0,
+    });
+    assert.equal(response.status(), 200, "Real disposable Auth sign-in");
+  }
+  async function edit(context, data, sentOrigin = origin) {
+    return context.request.post(origin + path, { headers: { origin: sentOrigin }, data });
+  }
 
+  const initial = { expectedRole: "operator", expectedDisabled: false, role: "operator", disabled: true, reason: "Acceptance disable" };
   try {
-    const founder = (await signIn(credentials.get("release-founder"))).session;
-    const administrator = (await signIn(credentials.get("administrator"))).session;
-    const vaTarget = await provision("gov-va", "virtual_assistant");
-    const clientTarget = await provision("gov-client", "client");
-    const clientSession = await signIn(clientTarget);
-    assert.equal(clientSession.status, 200);
-    const vaSession = (await signIn(vaTarget)).session;
+    const desktop = await contextFor({ width: 1280, height: 800 });
+    const mobile = await contextFor({ width: 390, height: 844 });
+    const staff = await contextFor();
+    assert.equal((await staff.request.get(origin + path)).status(), 401);
+    await Promise.all([
+      signIn(desktop, credentials.get("release-founder")),
+      signIn(mobile, credentials.get("administrator")),
+      signIn(staff, subject),
+    ]);
 
-    evidence.accountGovernanceStage = "directory";
-    const directory = await administrator.get(origin + `/api/admin/accounts?q=${encodeURIComponent(namespace)}`, { maxRedirects: 0 });
-    assert.equal(directory.status(), 200, `administrator directory → ${directory.status()}`);
-    const listed = await directory.json();
-    const vaRow = listed.accounts.find(row => row.id === vaTarget.id);
-    assert.deepEqual([vaRow?.role, vaRow?.disabled], ["virtual_assistant", false]);
-    assert.doesNotMatch(JSON.stringify(listed), /user_metadata|password|token/i, "directory exposes no metadata or secrets");
-    for (const [label, session] of [["virtual assistant", vaSession], ["client", clientSession.session]]) {
-      const probe = await session.get(origin + "/api/admin/accounts", { maxRedirects: 0 });
-      assert.ok([302, 303, 307, 401, 403].includes(probe.status()), `${label} denied the directory (${probe.status()})`);
-      const mutate = await change(session, clientTarget.id, { disabled: true, reason: "Unauthorized probe of account governance" });
-      assert.ok([302, 303, 307, 401, 403].includes(mutate.status()), `${label} cannot change accounts (${mutate.status()})`);
+    assert.equal((await staff.request.get(origin + path)).status(), 403);
+    const founderId = accountIds.get("release-founder");
+    assert.equal((await edit(desktop, { ...initial, account: founderId })).status(), 403, "Self-governance must be refused");
+    assert.equal((await edit(mobile, { ...initial, account: founderId })).status(), 403, "Administrator cannot disable a founder");
+    assert.equal((await edit(mobile, { ...initial, account, role: "founder_admin" })).status(), 403, "Administrator cannot promote a founder");
+    assert.equal((await edit(desktop, { ...initial, account }, "https://example.invalid")).status(), 403, "Cross-origin edit must be refused");
+    assert.equal((await staff.request.get(origin + "/api/dashboard/pipeline")).status(), 200, "Subject session is active");
+
+    async function openAccount(context) {
+      const page = await context.newPage();
+      await page.goto(origin + dashboard);
+      await page.getByRole("heading", { name: "Account governance" }).waitFor();
+      await page.getByRole("button", { name: subject.email }).click();
+      await page.getByRole("heading", { name: subject.email }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "Account review must fit the viewport");
+      return page;
     }
 
-    evidence.accountGovernanceStage = "role-change";
-    const shortReason = await change(administrator, vaTarget.id, { role: "va_manager", reason: "short" });
-    assert.equal(shortReason.status(), 422, `reason required (${shortReason.status()} ${await shortReason.text()})`);
-    const badRole = await change(administrator, vaTarget.id, { role: "superuser", reason: "Synthetic invalid role request" });
-    assert.equal(badRole.status(), 422, `unknown role refused (${badRole.status()} ${await badRole.text()})`);
-    const elevate = await change(administrator, vaTarget.id, { role: "admin_operator", reason: "Synthetic privileged role request" });
-    assert.deepEqual([elevate.status(), (await elevate.json()).error], [403, "PRIVILEGED_ACCOUNT_REQUIRES_FOUNDER"], "administrator cannot grant an administrator role");
-    const promoted = await change(administrator, vaTarget.id, { role: "va_manager", reason: "Synthetic promotion to VA management" });
-    assert.equal(promoted.status(), 200, `administrator promotion → ${promoted.status()} ${await promoted.text()}`);
-    assert.deepEqual([(await promoted.json()).action, (await metadata(vaTarget.id)).role], ["ROLE_CHANGED", "va_manager"], "promotion persisted");
-    const replay = await change(administrator, vaTarget.id, { role: "va_manager", reason: "Synthetic promotion to VA management" });
-    assert.equal((await replay.json()).changed, false, "replay changes nothing");
-    const selfChange = await administrator.get(origin + `/api/admin/accounts?q=${encodeURIComponent(credentials.get("administrator").email)}`, { maxRedirects: 0 });
-    const selfId = (await selfChange.json()).accounts.find(row => row.self)?.id;
-    assert.ok(selfId, "directory marks the caller's own account");
-    assert.equal((await (await change(administrator, selfId, { role: "client", reason: "Synthetic self-change attempt" })).json()).error, "SELF_GOVERNANCE_FORBIDDEN", "self-change refused");
-    const founderGrant = await change(founder, vaTarget.id, { role: "admin_operator", reason: "Synthetic founder-approved elevation" });
-    assert.equal(founderGrant.status(), 200, `founder may grant an administrator role (${founderGrant.status()} ${await founderGrant.text()})`);
-    assert.equal((await metadata(vaTarget.id)).role, "admin_operator", "founder grant persisted");
-    assert.equal((await change(administrator, vaTarget.id, { disabled: true, reason: "Synthetic administrator disabling an administrator" })).status(), 403,
-      "administrator cannot disable an administrator");
+    const desktopPage = await openAccount(desktop);
+    await desktopPage.getByLabel("Disable platform access").check();
+    await desktopPage.getByLabel("Reason for change").fill(initial.reason);
+    await desktopPage.getByRole("button", { name: "Save access change" }).click();
+    await desktopPage.getByText(/Change recorded/).waitFor();
+    const retry = await edit(desktop, { ...initial, account });
+    assert.equal(retry.status(), 200);
+    assert.deepEqual(await retry.json(), { changed: false });
+    assert.equal((await staff.request.get(origin + "/api/dashboard/pipeline")).status(), 403, "An existing session must lose operator access");
 
-    evidence.accountGovernanceStage = "status-change";
-    const before = await clientSession.session.get(origin + "/api/portal/me/tracking", { maxRedirects: 0 });
-    assert.equal(before.status(), 200, `client active before disable (${before.status()})`);
-    const disabled = await change(administrator, clientTarget.id, { disabled: true, reason: "Synthetic account suspension review" });
-    assert.equal(disabled.status(), 200);
-    const disabledBody = await disabled.json();
-    assert.deepEqual([disabledBody.action, disabledBody.disabled], ["DISABLED", true]);
-    assert.ok(disabledBody.sessions_ended >= 1, `the disabled account's sessions were ended (${disabledBody.sessions_ended})`);
-    const after = await clientSession.session.get(origin + "/api/portal/me/tracking", { maxRedirects: 0 });
-    assert.ok([302, 303, 307, 401, 403].includes(after.status()), `disabled client's existing session denied (${after.status()})`);
-    const relogin = await signIn(clientTarget);
-    const reloginProbe = await relogin.session.get(origin + "/api/portal/me/tracking", { maxRedirects: 0 });
-    assert.ok(relogin.status !== 200 || [302, 303, 307, 401, 403].includes(reloginProbe.status()), "a disabled account cannot regain access by signing in again");
-    assert.equal((await change(administrator, clientTarget.id, { disabled: false, reason: "Synthetic reinstatement after review" })).status(), 200);
-    const reinstated = await signIn(clientTarget);
-    assert.equal(reinstated.status, 200);
-    assert.equal((await reinstated.session.get(origin + "/api/portal/me/tracking", { maxRedirects: 0 })).status(), 200, "reinstated account works again");
+    const mobilePage = await openAccount(mobile);
+    await mobilePage.getByText(initial.reason, { exact: true }).waitFor();
+    const conflict = await edit(mobile, { ...initial, account, disabled: false, role: "virtual_assistant" });
+    assert.equal(conflict.status(), 409, "A stale form cannot overwrite access");
+    await mobilePage.getByLabel("Disable platform access").uncheck();
+    await mobilePage.getByLabel("Role", { exact: true }).selectOption("virtual_assistant");
+    await mobilePage.getByLabel("Reason for change").fill("Acceptance reactivation and role change");
+    await mobilePage.getByRole("button", { name: "Save access change" }).click();
+    await mobilePage.getByText(/Change recorded/).waitFor();
+    await mobilePage.getByRole("button", { name: "Reload account" }).click();
+    await mobilePage.getByText("virtual_assistant · Active", { exact: true }).waitFor();
+    assert.equal((await staff.request.get(origin + "/api/dashboard/pipeline")).status(), 403, "Old operator session must honor the new role");
 
-    evidence.accountGovernanceStage = "history";
-    const history = await (await administrator.get(origin + `/api/admin/accounts/${clientTarget.id}`, { maxRedirects: 0 })).json();
-    assert.deepEqual(history.events.map(e => e.action), ["DISABLED", "ENABLED"]);
-    assert.ok(history.events.every(e => e.reason.length >= 10 && e.actor_id), "each change carries its actor and reason");
-    const vaHistory = await (await founder.get(origin + `/api/admin/accounts/${vaTarget.id}`, { maxRedirects: 0 })).json();
-    assert.deepEqual(vaHistory.events.map(e => `${e.prior_role}->${e.new_role}`), ["virtual_assistant->va_manager", "va_manager->admin_operator"]);
-    const tamper = await admin.from("account_governance_events").update({ reason: "rewritten history entry" }).eq("target_id", clientTarget.id);
-    assert.ok(tamper.error, "history cannot be rewritten even with the service role");
-    const audited = sql(`select count(*) from public.audit_events where event_type like 'ACCOUNT_GOVERNANCE_%' and metadata->>'target_id' in ('${clientTarget.id}','${vaTarget.id}');`).trim();
-    assert.equal(Number(audited), 4, "every governed change is in the audit log");
-
+    const record = await desktop.request.get(origin + path + "?account=" + account);
+    assert.equal(record.status(), 200);
+    const review = await record.json();
+    assert.deepEqual(review.accounts.map(({ id, role, disabled, banned }) => ({ id, role, disabled, banned })),
+      [{ id: account, role: "virtual_assistant", disabled: false, banned: false }]);
+    assert.deepEqual(review.history.map(entry => [entry.actor_id, entry.previous_disabled, entry.resulting_disabled]),
+      [[accountIds.get("administrator"), true, false], [founderId, false, true]]);
+    const { data } = await admin.auth.admin.getUserById(account);
+    assert.equal(data.user?.app_metadata.role, "virtual_assistant");
+    assert.equal(data.user?.app_metadata.disabled, false);
     evidence.accountGovernance = {
-      directory: "founders and administrators only; VA and client denied; no metadata or secrets",
-      roles: ["administrator promotes VA → VA management", "administrator cannot grant or act on administrator roles", "founder grants administrator", "unknown role and missing reason refused", "self-change refused", "replay is a no-op"],
-      status: ["disable ends sessions and denies the live session", "re-sign-in does not restore access", "reinstatement restores access"],
-      history: "immutable (service role refused), actor and reason per change, mirrored in audit_events",
-      lastFounder: "isolated database test (tests/governedAccountAdministration.test.ts)",
-      result: "PASS",
+      result: "PASS", realSupabaseAuth: true, renderedViewports: ["1280x800", "390x844"],
+      auditEntries: review.history.length, staleSessionRefused: true, retryIdempotent: true, staleChangeRefused: true,
     };
   } finally {
-    await Promise.allSettled(contexts.map(context => context.close()));
+    await Promise.all(contexts.map(context => context.close()));
   }
 }
